@@ -20,8 +20,17 @@ services:
       EXECUTIONS_DATA_PRUNE: "true"
       EXECUTIONS_DATA_MAX_AGE: "168"
 
-      # --- F6 (public tunnel): uncomment once WEBHOOK_URL is set in .env ---
-      # WEBHOOK_URL: ${WEBHOOK_URL}
+      # F5 (hallucination guard): 'async' (default — voice-safe, judge logs only) or
+      # 'blocking' (judge runs before the answer, swaps in a safe fallback on faithful=false).
+      # Read inside the /ask workflow via {{ $env.JUDGE_MODE }}.
+      JUDGE_MODE: ${JUDGE_MODE:-async}
+
+      # F6 (public tunnel): the base URL n8n uses to generate PRODUCTION webhook URLs.
+      # Defaults to localhost so nothing breaks before a tunnel exists; once the Cloudflare
+      # Tunnel is up, set WEBHOOK_URL=https://rag.<yourdomain> in .env and recreate the
+      # container. TLS is terminated at the tunnel and forwarded as HTTP to n8n, so
+      # N8N_SECURE_COOKIE stays "false" above.
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678}
 
       # --- F13 (LangSmith): uncomment once LANGCHAIN_* are set in .env ---
       # LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2}
