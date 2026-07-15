@@ -1,0 +1,35 @@
+# VoiceRAG Automation — n8n (F0 Environment Setup)
+# Env vars come from the sibling .env file (auto-loaded by Docker Compose).
+# Bring up:  docker compose up -d
+# Validate:  docker compose config
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    container_name: n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      # Local HTTP access (no HTTPS in front yet — tunnel added in F6)
+      N8N_SECURE_COOKIE: "false"
+      # Encrypts stored credentials. MUST stay stable — see .env warning.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE}
+      # Auto-prune execution history older than 168h (7 days) so disk doesn't fill.
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+
+      # --- F6 (public tunnel): uncomment once WEBHOOK_URL is set in .env ---
+      # WEBHOOK_URL: ${WEBHOOK_URL}
+
+      # --- F13 (LangSmith): uncomment once LANGCHAIN_* are set in .env ---
+      # LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2}
+      # LANGCHAIN_ENDPOINT: ${LANGCHAIN_ENDPOINT}
+      # LANGCHAIN_API_KEY: ${LANGCHAIN_API_KEY}
+      # LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT}
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  n8n_data:
