@@ -1,0 +1,61 @@
+{
+  "name": "F3 - Ingestion Status",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "ingest/status",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook GET /ingest/status",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [260, 300],
+      "webhookId": "a1b2c3d4-0001-4000-8000-0000000000w1"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select status, chunks_count, error, updated_at\nfrom ingestion_jobs\nwhere job_id = $1",
+        "options": {
+          "queryReplacement": "={{ $json.query.job_id }}"
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000002",
+      "name": "Postgres - Lookup Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [520, 300],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CRED_ID",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000003",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [780, 300]
+    }
+  ],
+  "connections": {
+    "Webhook GET /ingest/status": {
+      "main": [[{ "node": "Postgres - Lookup Job", "type": "main", "index": 0 }]]
+    },
+    "Postgres - Lookup Job": {
+      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}
