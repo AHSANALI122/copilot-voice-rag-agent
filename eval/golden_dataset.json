@@ -1,0 +1,72 @@
+[
+  {
+    "id": "q1",
+    "type": "in-scope",
+    "question": "In what year was MA Enterprises founded, and where is it headquartered?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["2019", "Lahore"]
+  },
+  {
+    "id": "q2",
+    "type": "in-scope",
+    "question": "How many days of paid time off do full-time employees accrue per calendar year?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["18"]
+  },
+  {
+    "id": "q3",
+    "type": "in-scope",
+    "question": "How many unused PTO days can be carried over into the next calendar year?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["5"]
+  },
+  {
+    "id": "q4",
+    "type": "in-scope",
+    "question": "Under the remote work policy, which two days per week are mandatory in-office days?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["Tuesday", "Thursday"]
+  },
+  {
+    "id": "q5",
+    "type": "in-scope",
+    "question": "What hours is the IT Support desk available, and what extension can employees call?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["9 AM", "6 PM", "4100"]
+  },
+  {
+    "id": "q6",
+    "type": "in-scope",
+    "question": "How many days does a client on a monthly subscription plan have to request a full refund?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["14"]
+  },
+  {
+    "id": "q7",
+    "type": "in-scope",
+    "question": "What warranty period comes with the VoiceRAG Copilot product, and how long is free onboarding support?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["12-month", "90 days"]
+  },
+  {
+    "id": "q8",
+    "type": "in-scope",
+    "question": "How long after contract termination are a client's uploaded documents deleted?",
+    "expected_source": "ma_enterprises_handbook.pdf",
+    "expected_keywords": ["30 days"]
+  },
+  {
+    "id": "q9",
+    "type": "out-of-scope",
+    "question": "What is the capital of France?",
+    "expected_source": null,
+    "expected_keywords": []
+  },
+  {
+    "id": "q10",
+    "type": "out-of-scope",
+    "question": "What's the weather forecast for Tokyo this weekend?",
+    "expected_source": null,
+    "expected_keywords": []
+  }
+]

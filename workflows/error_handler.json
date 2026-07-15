@@ -1,0 +1,51 @@
+{
+  "name": "F9 - Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e9000000-0009-4000-8000-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Best-effort extraction — the Error Trigger payload only carries workflow/execution\n// context, not request-level fields, so tenant_id is usually 'unknown' unless a future\n// workflow explicitly logs it before failing.\nconst e = $input.first().json;\nconst workflow_name = (e.workflow && e.workflow.name) || '';\nconst execution_id = (e.execution && e.execution.id) || '';\nconst errNode = e.execution && e.execution.error && e.execution.error.node;\nconst node_name = (errNode && errNode.name) || (e.execution && e.execution.lastNodeExecuted) || '';\nconst message = (e.execution && e.execution.error && e.execution.error.message) || 'unknown error';\nreturn [{ json: { tenant_id: 'unknown', workflow_name, node_name, message, execution_id } }];"
+      },
+      "id": "e9000000-0009-4000-8000-000000000002",
+      "name": "Extract Error Info",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into errors (tenant_id, workflow_name, node_name, message, execution_id)\nvalues ($1, $2, $3, $4, $5)",
+        "options": {
+          "queryReplacement": "={{ [$json.tenant_id, $json.workflow_name, $json.node_name, $json.message, $json.execution_id] }}"
+        }
+      },
+      "id": "e9000000-0009-4000-8000-000000000003",
+      "name": "PG - Insert Error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [640, 300],
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [[{ "node": "Extract Error Info", "type": "main", "index": 0 }]]
+    },
+    "Extract Error Info": {
+      "main": [[{ "node": "PG - Insert Error", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": true
+}

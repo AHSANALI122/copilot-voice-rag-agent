@@ -32,6 +32,17 @@ services:
       # N8N_SECURE_COOKIE stays "false" above.
       WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678}
 
+      # F9 (rate limiting): max requests per tenant per 60s window, enforced by the
+      # check_and_increment_rate_limit() Supabase function (supabase/04_errors_usage.sql).
+      # Read inside the /ingest and /ask workflows via {{ $env.RATE_LIMIT_PER_MINUTE }}.
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-10}
+
+      # F10 (security): shared secret required in the X-Webhook-Secret header on /ingest,
+      # /ingest/status, and /ask (NOT /ask-public, which is the deliberately public proxy
+      # that injects this server-side). Read via {{ $env.WEBHOOK_SECRET }}. No safe default —
+      # generate one (e.g. `openssl rand -hex 16`) and set it in .env.
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+
       # --- F13 (LangSmith): uncomment once LANGCHAIN_* are set in .env ---
       # LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2}
       # LANGCHAIN_ENDPOINT: ${LANGCHAIN_ENDPOINT}

@@ -247,9 +247,9 @@
   <dialog id="settings">
     <form method="dialog" class="sheet">
       <h2>Connection</h2>
-      <p>The <code>/ask</code> webhook URL from your n8n tunnel (F6).</p>
+      <p>The <code>/ask-public</code> webhook URL from your n8n tunnel (F6/F10) — never the raw <code>/ask</code> URL, which requires a secret this page must never hold.</p>
       <label for="endpoint">Ask endpoint</label>
-      <input id="endpoint" type="url" placeholder="https://rag.yourdomain.com/webhook/ask" />
+      <input id="endpoint" type="url" placeholder="https://rag.yourdomain.com/webhook/ask-public" />
       <div class="actions">
         <span class="sid" id="sid-label"></span>
         <button class="primary" id="save-endpoint" value="save">Save</button>
@@ -262,7 +262,9 @@
   "use strict";
 
   // --- config: default endpoint is a placeholder; override + persist via the ⚙ panel. ---
-  var DEFAULT_ENDPOINT = "https://rag.yourdomain.com/webhook/ask";
+  // F10: points at the public proxy (/ask-public), never at /ask directly -- /ask now
+  // requires a shared secret header that must never be embedded in this page.
+  var DEFAULT_ENDPOINT = "https://rag.yourdomain.com/webhook/ask-public";
   var LS = { endpoint: "voicerag_endpoint", session: "voicerag_session", lang: "voicerag_lang", mute: "voicerag_mute" };
 
   var $ = function (id) { return document.getElementById(id); };

@@ -17,6 +17,136 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "secret-match-1",
+              "leftValue": "={{ $json.headers['x-webhook-secret'] }}",
+              "rightValue": "={{ $env.WEBHOOK_SECRET }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c3000000-0003-4000-8000-000000000024",
+      "name": "Check Webhook Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [180, -20]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"forbidden\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "c3000000-0003-4000-8000-000000000025",
+      "name": "Respond 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [180, -160]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F9: cheap shape checks before any DB call. tenant_id/source read the same way\n// the existing Prep node does (body -> query -> 'default').\nconst inputs = $input.all();\nconst wh = $('Webhook POST /ingest').first().json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || '';\nconst tenant_id = (wh.body && wh.body.tenant_id) || (wh.query && wh.query.tenant_id) || 'default';\nconst MAX_BYTES = 15 * 1024 * 1024; // 15MB hard cap\nconst bin = inputs[0] && inputs[0].binary && inputs[0].binary.file;\nlet error = '';\nif (!bin) error = 'missing file (multipart field \"file\")';\nelse if (!source) error = 'missing source (filename)';\nelse if (bin.fileSize != null && Number(bin.fileSize) > MAX_BYTES) error = 'file too large (max 15MB)';\n// Code nodes drop binary data unless explicitly forwarded -- Extract From File downstream needs it.\nreturn [{ json: { valid: !error, error, tenant_id, source }, binary: inputs[0] ? inputs[0].binary : undefined }];"
+      },
+      "id": "c3000000-0003-4000-8000-000000000018",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [180, 100]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "valid-input-1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c3000000-0003-4000-8000-000000000019",
+      "name": "IF Valid Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [340, 100]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": $json.error } }}",
+        "options": { "responseCode": 400 }
+      },
+      "id": "c3000000-0003-4000-8000-000000000020",
+      "name": "Respond 400 (Invalid Input)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [500, 20]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select check_and_increment_rate_limit($1, $2, 60) as allowed",
+        "options": {
+          "queryReplacement": "={{ [$('Validate Input').item.json.tenant_id, Number($env.RATE_LIMIT_PER_MINUTE) || 10] }}"
+        }
+      },
+      "id": "c3000000-0003-4000-8000-000000000021",
+      "name": "Rate Limit Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [500, 100],
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "rate-limit-ok-1",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c3000000-0003-4000-8000-000000000022",
+      "name": "IF Rate Limit OK",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 100]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"rate limit exceeded, try again shortly\" } }}",
+        "options": { "responseCode": 429 }
+      },
+      "id": "c3000000-0003-4000-8000-000000000023",
+      "name": "Respond 429",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [660, 20]
+    },
+    {
+      "parameters": {
         "operation": "pdf",
         "binaryPropertyName": "file",
         "options": { "destinationKey": "text" }
@@ -152,6 +282,9 @@
       "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
       "typeVersion": 1,
       "position": [1820, 460],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
       "credentials": {
         "googlePalmApi": { "id": "REPLACE_WITH_GEMINI_CRED_ID", "name": "Google Gemini(PaLM) API" }
       }
@@ -244,7 +377,31 @@
   ],
   "connections": {
     "Webhook POST /ingest": {
-      "main": [[{ "node": "Extract From File", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Check Webhook Secret", "type": "main", "index": 0 }]]
+    },
+    "Check Webhook Secret": {
+      "main": [
+        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Input": {
+      "main": [[{ "node": "IF Valid Input", "type": "main", "index": 0 }]]
+    },
+    "IF Valid Input": {
+      "main": [
+        [{ "node": "Rate Limit Check", "type": "main", "index": 0 }],
+        [{ "node": "Respond 400 (Invalid Input)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Rate Limit Check": {
+      "main": [[{ "node": "IF Rate Limit OK", "type": "main", "index": 0 }]]
+    },
+    "IF Rate Limit OK": {
+      "main": [
+        [{ "node": "Extract From File", "type": "main", "index": 0 }],
+        [{ "node": "Respond 429", "type": "main", "index": 0 }]
+      ]
     },
     "Extract From File": {
       "main": [
@@ -292,6 +449,6 @@
       "main": [[{ "node": "Respond 400", "type": "main", "index": 0 }]]
     }
   },
-  "settings": { "executionOrder": "v1" },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
   "active": false
 }

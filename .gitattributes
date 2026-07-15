@@ -1,0 +1,4 @@
+# Binary files must never go through CRLF/LF conversion (core.autocrlf=true would otherwise
+# corrupt them — this bit us with the F11 hand-built PDF fixture, whose byte-exact xref
+# offsets and /Length values assume untouched line endings).
+*.pdf binary
