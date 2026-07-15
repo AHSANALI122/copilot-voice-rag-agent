@@ -11,6 +11,14 @@ backups/
 *.dump
 *.sql.gz
 
+# Workflow-export staging area (F16) -- unreviewed auto-exports; review/merge into workflows/
+# by hand (or via Claude Code) before anything from here gets committed.
+workflows-export/
+
+# Python cache
+__pycache__/
+*.pyc
+
 # OS / editor cruft
 .DS_Store
 Thumbs.db

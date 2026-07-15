@@ -265,7 +265,10 @@
   // F10: points at the public proxy (/ask-public), never at /ask directly -- /ask now
   // requires a shared secret header that must never be embedded in this page.
   var DEFAULT_ENDPOINT = "https://rag.yourdomain.com/webhook/ask-public";
-  var LS = { endpoint: "voicerag_endpoint", session: "voicerag_session", lang: "voicerag_lang", mute: "voicerag_mute" };
+  // F14: default tenant slug used when no ?tenant= is present in the page URL -- must match
+  // a real tenants.voice_slug row (see SETUP.md F14) or every question 403s as "unknown tenant".
+  var DEFAULT_TENANT = "default";
+  var LS = { endpoint: "voicerag_endpoint", session: "voicerag_session", lang: "voicerag_lang", mute: "voicerag_mute", tenant: "voicerag_tenant" };
 
   var $ = function (id) { return document.getElementById(id); };
   var transcript = $("transcript"), empty = $("empty"), live = $("live");
@@ -286,6 +289,14 @@
   var lang = get(LS.lang, "en-US");
   var muted = get(LS.mute, "0") === "1";
   var endpoint = get(LS.endpoint, DEFAULT_ENDPOINT);
+  // F14: tenant identity comes from the page URL (?tenant=<voice_slug>), persisted across
+  // visits so a bookmarked/shared link keeps working. Never a secret -- ask_public_proxy.json
+  // resolves this public slug to the real (separate, lower-privilege) proxy key server-side.
+  var urlTenant = (function () {
+    try { return new URLSearchParams(window.location.search).get("tenant"); } catch (e) { return null; }
+  })();
+  var tenantSlug = urlTenant || get(LS.tenant, DEFAULT_TENANT);
+  set(LS.tenant, tenantSlug);
 
   // ---------- language toggle ----------
   function setLang(l) {
@@ -363,8 +374,9 @@
   var busy = false;
   function setBusy(b) { busy = b; sendBtn.disabled = b; }
 
-  function ask(question) {
+  function ask(question, channel) {
     question = (question || "").trim();
+    channel = channel || "text";
     if (!question || busy) return;
     if (!endpoint || /yourdomain|REPLACE/i.test(endpoint)) {
       addMessage("bot", "No endpoint set yet. Open ⚙ and paste your /ask webhook URL.", null, null, true);
@@ -376,10 +388,12 @@
     setBusy(true);
     var t0 = performance.now();
 
-    fetch(endpoint, {
+    // F14: tenant is resolved server-side from this public slug -- never a client-declared tenant_id.
+    var url = endpoint + (endpoint.indexOf("?") === -1 ? "?" : "&") + "tenant=" + encodeURIComponent(tenantSlug);
+    fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: question, session_id: sessionId, tenant_id: "default" })
+      body: JSON.stringify({ question: question, session_id: sessionId, channel: channel })
     })
     .then(function (res) {
       if (!res.ok) throw new Error("HTTP " + res.status);
@@ -402,7 +416,7 @@
     .then(function () { setBusy(false); });
   }
 
-  form.addEventListener("submit", function (e) { e.preventDefault(); ask(input.value); });
+  form.addEventListener("submit", function (e) { e.preventDefault(); ask(input.value, "text"); });
 
   // ---------- speech recognition (STT) ----------
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -452,7 +466,7 @@
         live.setAttribute("aria-hidden", "true");
         var said = (finalText || live.textContent || "").trim();
         live.textContent = "";
-        if (said && said !== "Listening…") ask(said);
+        if (said && said !== "Listening…") ask(said, "voice");
       };
       try { rec.start(); } catch (e) { /* start() throws if called twice */ }
     });

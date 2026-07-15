@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F11 eval runner. Loops eval/golden_dataset.json, POSTs each question to the /ask-public
+"""F11 eval runner. Loops eval/golden_dataset.json, POSTs each question to the /ask
 webhook, and prints a pass/fail-style check per item for the manual review pass the spec
 calls for. Also writes eval/results.json.
 
@@ -7,12 +7,20 @@ Note: a Python script rather than a curl/bash loop -- this environment doesn't h
 piping JSON through pure bash without it is unreliable. python (stdlib only, no deps) is
 already used elsewhere in this project's tooling.
 
+F14 note: calls /ask directly (not the voice-only /ask-public proxy) with a dedicated "eval"
+tenant's real credentials, since tenant_id is now authenticated server-side, not a body field
+the caller can just declare. Onboard this tenant once (see SETUP.md F14):
+  insert into tenants (name, api_key_hash, voice_slug)
+  values ('Eval', encode(digest('<EVAL_TENANT_KEY value>', 'sha256'), 'hex'), null);
+
 Usage:
-  ASK_ENDPOINT=https://rag.yourdomain.com/webhook/ask-public python eval/run_eval.py
-  (defaults to http://localhost:5678/webhook/ask-public if ASK_ENDPOINT is unset)
+  WEBHOOK_SECRET=<your WEBHOOK_SECRET> EVAL_TENANT_KEY=<the eval tenant's raw key> \\
+    ASK_ENDPOINT=https://rag.yourdomain.com/webhook/ask python eval/run_eval.py
+  (ASK_ENDPOINT defaults to http://localhost:5678/webhook/ask if unset)
 """
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -20,19 +28,25 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATASET_PATH = os.path.join(HERE, "golden_dataset.json")
 RESULTS_PATH = os.path.join(HERE, "results.json")
-ENDPOINT = os.environ.get("ASK_ENDPOINT", "http://localhost:5678/webhook/ask-public")
-EVAL_TENANT = "eval"  # separate from 'default' so the eval run's own rate-limit window
-                       # (F9) never collides with other testing traffic
+ENDPOINT = os.environ.get("ASK_ENDPOINT", "http://localhost:5678/webhook/ask")
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+EVAL_TENANT_KEY = os.environ.get("EVAL_TENANT_KEY", "")
 
 
 def ask(question, session_id):
     body = json.dumps({
         "question": question,
         "session_id": session_id,
-        "tenant_id": EVAL_TENANT,
     }).encode("utf-8")
     req = urllib.request.Request(
-        ENDPOINT, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        ENDPOINT,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Webhook-Secret": WEBHOOK_SECRET,
+            "X-Tenant-Key": EVAL_TENANT_KEY,
+        },
+        method="POST",
     )
     t0 = time.time()
     try:
@@ -51,6 +65,11 @@ def ask(question, session_id):
 
 
 def main():
+    if not WEBHOOK_SECRET or not EVAL_TENANT_KEY:
+        print("WEBHOOK_SECRET and EVAL_TENANT_KEY must both be set (F10/F14 auth) -- "
+              "see this file's docstring for the one-time eval-tenant onboarding step.")
+        sys.exit(1)
+
     with open(DATASET_PATH, encoding="utf-8") as f:
         items = json.load(f)
 

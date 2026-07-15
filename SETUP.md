@@ -446,6 +446,261 @@ a heuristic (keyword + source-name matching), not a substitute for reading the a
 
 ---
 
+## F13 — Observability (LangSmith)
+
+> **Build order note:** this section is numbered to match `spec.md`, but was actually built
+> *after* F14/F15 in this repo (F14's authenticated, tenant-prefixed `session_id` is what makes
+> "traces filterable by tenant_id" meaningful) — see `CLAUDE.md` "Current state" for the real
+> order. Read the F14 section below too if you haven't already; this section's `channel`
+> field and feedback-attachment node assume it.
+
+n8n's AI nodes are LangChain-based, so tracing is mostly free: set four env vars and every
+`AI Agent`/`Judge Chain` call traces automatically, nested (agent → retrieval tool call → LLM
+call). What's *not* free and is genuinely best-effort here: attaching the F5 judge's verdict as
+LangSmith feedback on the matching trace, since there's no confirmed way to retrieve a run's
+LangSmith `run_id` from inside the same n8n execution. See the `notes` on
+`rag_query.json`'s `LangSmith - Find Run` node for the exact caveat — this whole feedback path
+fails open (never blocks `/ask`) and has a fallback (the `judgements` table plus F14's
+tenant-prefixed `session_id` already give tenant-filterable debugging even if the LangSmith
+feedback call never finds a match).
+
+1. **[you]** Create a free account at smith.langchain.com, a project, and an API key.
+2. **[you]** In `.env`, set `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY=<your key>`, and
+   optionally `LANGCHAIN_PROJECT` (defaults to `voicerag-automation`), then
+   `docker compose up -d` (the compose file already passes these through with safe defaults).
+3. **[claude/you]** Re-import `rag_query.json` (gained a `channel` field threaded through
+   `Validate Input` → `Build Context` → `Prep Judge` → the verdict nodes, and an
+   `IF LangSmith Enabled` → `LangSmith - Find Run` → `LangSmith - Post Feedback` branch off
+   `Log Verdict` — only fires when `LANGCHAIN_API_KEY` is set, and never blocks the response)
+   and `ask_public_proxy.json` (now tags forwarded requests `channel: "voice"` by default,
+   overridable by the caller's own body). Re-attach credentials as before (no new credential
+   type needed — the LangSmith API key is read directly via `{{ $env.LANGCHAIN_API_KEY }}`,
+   same pattern as `WEBHOOK_SECRET`).
+4. **[you]** `pip install langsmith`, then upload the golden dataset:
+   ```bash
+   LANGCHAIN_API_KEY=<your key> python eval/upload_langsmith_dataset.py
+   ```
+5. **[you]** Re-run the F11 eval (`python eval/run_eval.py`, F14 auth env vars still required),
+   then in the LangSmith UI: open the uploaded dataset, start a "New Experiment" comparison run.
+
+Test:
+```bash
+curl -s -X POST http://localhost:5678/webhook/ask \
+  -H "Content-Type: application/json" -H "X-Webhook-Secret: <WEBHOOK_SECRET>" \
+  -H "X-Tenant-Key: <a tenant's raw key>" \
+  -d '{"question":"How many days of PTO do full-time employees get?","session_id":"f13-1"}'
+# check the LangSmith UI: a nested trace (agent -> retrieval -> LLM) should appear within
+# seconds, tagged with a session_id starting with "<tenant_id>:f13-1"
+```
+Done when: every `/ask` request produces a nested trace; a deliberately wrong/unsupported
+answer's root cause (retrieval miss vs. generation hallucination) is identifiable from the
+trace alone; the golden dataset is visible in LangSmith Datasets with at least one completed
+comparison run. The judge-feedback attachment is best-effort — if it never actually lands
+(check a trace's Feedback tab), that's an acceptable, documented gap per the notes above, not a
+blocking failure.
+
+---
+
+## F14 — Multi-Tenancy
+
+> **Build order note:** F0–F12 shipped before F14 existed, so `tenant_id` has been a
+> client-supplied string (default `'default'`) up to this point — F9's rate limiting and F10's
+> SQL-level isolation wall both already enforce against it, but nothing stopped a caller from
+> claiming any `tenant_id`. This section closes that gap and should be done **before** F15/F16.
+
+Adds a per-tenant `X-Tenant-Key` header, layered **on top of** (not replacing) F10's shared
+`X-Webhook-Secret`, to `/ingest`, `/ingest/status`, and `/ask`. A new `tenants` table
+(`supabase/06_tenants.sql`) maps a SHA-256-hashed key to a `tenant_id`; every workflow now
+resolves the caller's real tenant server-side instead of trusting a client-supplied field.
+Chat memory's session key becomes `{tenant_id}:{session_id}` so two tenants can never collide
+on the same `session_id`.
+
+1. **[you]** Run `supabase/06_tenants.sql` in the Supabase SQL Editor (after 01–05).
+2. **[you]** Onboard at least two test tenants. Generate a random key per tenant
+   (`openssl rand -hex 24`), hash it, and insert — onboarding is one SQL statement:
+   ```sql
+   -- pick a random key yourself, e.g. from `openssl rand -hex 24`, then:
+   insert into tenants (name, api_key_hash, voice_slug, voice_proxy_key)
+   values (
+     'Tenant A',
+     encode(digest('<tenant A''s raw key>', 'sha256'), 'hex'),
+     'tenant-a',                      -- public slug for the voice page's ?tenant= param
+     '<a SEPARATE random key, e.g. another openssl rand -hex 24>'  -- voice proxy's own key
+   );
+   ```
+   Give each tenant their raw (unhashed) key out of band — it is never stored or retrievable
+   again, only its hash. Repeat for a second tenant to test isolation.
+3. **[claude/you]** Re-import `ingestion.json`, `ingestion_status.json`, `rag_query.json`
+   (each gained `Resolve Tenant Key` → `IF Tenant Resolved` → `Respond 403 (Invalid Tenant
+   Key)` right after `Check Webhook Secret`), and `ask_public_proxy.json` (gained `Resolve
+   Voice Tenant` → `IF Voice Tenant Resolved` → `Respond 403 (Unknown Tenant)` before `Proxy
+   to /ask`). Re-attach the Postgres credential to the new nodes.
+4. **[you]** Host `frontend/voice.html` and open it with `?tenant=tenant-a` (or whichever
+   `voice_slug` you onboarded) in the URL — the page persists it in `localStorage` after that.
+
+Test:
+```bash
+# ingest the same source under two different tenants with DIFFERENT content
+curl -i -X POST http://localhost:5678/webhook/ingest \
+  -H "X-Webhook-Secret: <WEBHOOK_SECRET>" -H "X-Tenant-Key: <tenant A's raw key>" \
+  -F "file=@docA.pdf" -F "source=policy.pdf"
+curl -i -X POST http://localhost:5678/webhook/ingest \
+  -H "X-Webhook-Secret: <WEBHOOK_SECRET>" -H "X-Tenant-Key: <tenant B's raw key>" \
+  -F "file=@docB.pdf" -F "source=policy.pdf"
+
+# isolation test: ask tenant B about tenant A's content -- must refuse
+curl -s -X POST http://localhost:5678/webhook/ask \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: <WEBHOOK_SECRET>" -H "X-Tenant-Key: <tenant B's raw key>" \
+  -d '{"question":"<something only in docA.pdf>","session_id":"iso-1"}'
+
+# missing / invalid / revoked key -> 403
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:5678/webhook/ask \
+  -H "Content-Type: application/json" -H "X-Webhook-Secret: <WEBHOOK_SECRET>" \
+  -d '{"question":"test","session_id":"f14-1"}'                     # missing X-Tenant-Key
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://localhost:5678/webhook/ask \
+  -H "Content-Type: application/json" -H "X-Webhook-Secret: <WEBHOOK_SECRET>" \
+  -H "X-Tenant-Key: not-a-real-key" -d '{"question":"test","session_id":"f14-2"}'
+# then: update tenants set revoked_at = now() where voice_slug = 'tenant-a';
+# and re-run tenant A's request above -- expect 403.
+
+# chat-memory isolation: ask the same session_id under both tenants, confirm no cross-talk
+# (select session_id from n8n_chat_histories; -- should show "<tenant-a-id>:iso-1" etc.)
+```
+Done when: tenant A's document never appears in tenant B's answers/sources; missing, invalid,
+and revoked keys all 403; chat memory never crosses tenants for the same `session_id`; a new
+tenant onboards with one SQL insert (no workflow/code change).
+
+**Follow-up (required, do not skip):** `eval/run_eval.py` now calls `/ask` directly with a
+dedicated eval tenant's `X-Tenant-Key` — onboard it once (`WEBHOOK_SECRET`/`EVAL_TENANT_KEY`
+env vars, see the script's docstring) before re-running the F11 eval.
+
+---
+
+## F15 — Data Lifecycle
+
+Adds document deletion, tenant offboarding, chat-memory pruning, and a weekly backup export.
+Document *update* (delete-then-reingest) needs no new work — `ingestion.json`'s existing
+`PG - Delete Old Chunks (dedup)` node already deletes a source's old chunks before inserting
+new ones; this section only verifies that behavior, not rebuilds it.
+
+1. **[you]** Run `supabase/07_data_lifecycle.sql` in the Supabase SQL Editor (after 01–06).
+2. **[you]** Verify the live `n8n_chat_histories` schema before relying on `prune_chat_memory()`
+   — this table is auto-created by n8n's Postgres Chat Memory node, not by any file in this
+   repo, so its exact columns aren't guaranteed. In the SQL Editor:
+   ```sql
+   select column_name, data_type from information_schema.columns
+   where table_name = 'n8n_chat_histories';
+   ```
+   `prune_chat_memory()` auto-detects a `created_at`/`createdAt`/`timestamp` column and raises a
+   clear `NOTICE` (visible in the workflow's execution log) if none exists, rather than silently
+   pruning nothing or the wrong rows — check the execution log after the first scheduled run.
+3. **[you]** Set `BACKUP_DIR` in `.env` (default `/home/node/backups`, already bind-mounted to
+   `./backups` on the host by `docker-compose.yml`), then `docker compose up -d`.
+4. **[claude/you]** Import `workflows/document_delete.json` and
+   `workflows/data_lifecycle_maintenance.json`, attach credentials, set
+   `settings.errorWorkflow` to the F9 error handler's real ID, activate both.
+
+Test:
+```bash
+# delete a document, then confirm a related question gets the out-of-scope refusal
+curl -s -X DELETE http://localhost:5678/webhook/document \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: <WEBHOOK_SECRET>" -H "X-Tenant-Key: <a tenant's raw key>" \
+  -d '{"source":"policy.pdf"}'
+curl -s -X POST http://localhost:5678/webhook/ask \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: <WEBHOOK_SECRET>" -H "X-Tenant-Key: <same tenant's raw key>" \
+  -d '{"question":"<something only in policy.pdf>","session_id":"f15-1"}'
+
+# re-ingest the same file, confirm chunk count doesn't double
+# (select chunks_count from ingestion_jobs where source='policy.pdf' order by created_at desc limit 2;)
+
+# offboard a throwaway tenant, confirm zero rows anywhere
+# select offboard_tenant('<throwaway tenant uuid>');
+# select count(*) from documents where metadata->>'tenant_id' = '<uuid>';  -- expect 0
+# select count(*) from tenants where id = '<uuid>';                        -- expect 0
+
+# manually trigger the maintenance workflow (n8n UI: "Execute Workflow"), then confirm a new
+# backup-YYYY-MM-DD.json appears under ./backups/ on the host
+```
+**Restore-test (required, not optional):** an untested backup isn't a backup. Once, take a real
+`./backups/backup-*.json` file and manually round-trip a small table back in, e.g.:
+```sql
+-- sanity check only, against a scratch/throwaway table -- do not run against live `documents`
+create temporary table restore_check (like documents including all);
+-- then insert the JSON export's `documents` array via json_populate_recordset() or by hand,
+-- and confirm the row count matches the export's length.
+```
+Done when: a deleted document's content is unretrievable; re-ingesting the same file doesn't
+duplicate chunks; `offboard_tenant()` leaves zero rows for that tenant in every table
+(`documents`, `ingestion_jobs`, `judgements`, `usage`, chat history, `tenants`); a backup file
+has been restored and verified at least once.
+
+---
+
+## F16 — Uptime Monitoring & Health
+
+Adds a public `/health` webhook, a daily per-tenant usage/error-rate email, and a weekly
+export of every workflow's JSON (so workflow logic isn't only inside the n8n Docker volume —
+committing it is still a manual/external step, see the caveat below).
+
+1. **[you]** Set `OPS_EMAIL_TO` in `.env`. Create a Gmail OAuth2 credential in n8n
+   (**Settings → Credentials → New → Gmail OAuth2 API**; needs a Google Cloud OAuth app —
+   follow n8n's Gmail credential setup docs). `docker compose up -d` to pick up the new env vars
+   (`OPS_EMAIL_TO`, `WORKFLOW_EXPORT_DIR`, `N8N_API_KEY`, and the two new bind mounts already
+   staged in `docker-compose.yml`).
+2. **[claude/you]** Import `workflows/health_check.json`, `workflows/daily_usage_summary.json`,
+   and `workflows/workflow_git_backup.json`. Attach credentials: `PG - Ping Supabase` /
+   `PG - Aggregate Usage` / `PG - Aggregate Errors` → Supabase Postgres; `HTTP - Ping Gemini` →
+   Google Gemini(PaLM) API; `Gmail - Send Summary` → the Gmail credential from step 1.
+   `HTTP - List Workflows` / `HTTP - Get Workflow JSON` need no credential object — they read
+   `N8N_API_KEY` directly via `{{ $env.N8N_API_KEY }}`, same pattern as `ask_public_proxy.json`.
+   Set `settings.errorWorkflow` on all three to the F9 error handler's real ID. Activate all
+   three (`/health` needs its production path active to be pingable at all).
+3. **[you]** Create a free UptimeRobot account, add an **HTTP(s)** monitor at
+   `<WEBHOOK_URL>/webhook/health`, 5-minute interval, email alert on down. `/health` returns
+   HTTP 503 (not 200) when degraded, so UptimeRobot's plain "is it up" check already catches a
+   degraded state — no keyword-monitor setup needed.
+4. **[you]** Decide how the weekly workflow export actually gets committed (n8n itself cannot
+   run `git commit` — see the caveat below) and set that up: either a host-level scheduled task
+   (e.g. Windows Task Scheduler running `git add -A workflows/ && git commit -m "weekly
+   workflow backup"` after reviewing `./workflows-export/`), or treat it as a recurring
+   Claude-Code-driven step.
+
+**Caveat (by design, not a bug):** `workflow_git_backup.json` exports every workflow, sanitizes
+credential IDs back to `REPLACE_WITH_..._ID` placeholders, and writes the result into
+`./workflows-export/` on the host — a *staging* area, deliberately not the tracked `workflows/`
+directory (an automated export's JSON formatting/ordering would otherwise silently clobber
+hand-tuned committed files). Reviewing and merging that staged export into `workflows/`, and
+running the actual `git commit`, is a separate step outside this workflow — n8n has no native
+git or shell-exec capability. `./workflows-export/` is git-ignored.
+
+Test:
+```bash
+# health check: normal
+curl -s http://localhost:5678/webhook/health
+# degraded: temporarily break the Postgres credential (wrong password) on this workflow, re-test
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5678/webhook/health   # expect 503
+
+# stop n8n entirely and wait for the UptimeRobot alert
+docker compose down
+# ... wait up to ~10 min for the alert email, then:
+docker compose up -d
+
+# manually trigger the daily summary and weekly export from the n8n UI ("Execute Workflow")
+# rather than waiting for their schedules, then check:
+#  - the OPS_EMAIL_TO inbox for the usage summary
+#  - ./workflows-export/ on the host for one .json file per workflow
+```
+Done when: killing the container triggers an UptimeRobot alert within ~10 minutes; `/health`
+reports 503 with `{"status":"degraded",...}` when a dependency is broken and 200
+`{"status":"ok",...}` normally; a daily usage summary email arrives; the weekly export produces
+files in `./workflows-export/` and — once merged and committed via the step chosen in step 4 —
+a new git commit under `workflows/`.
+
+---
+
 ## Commit the workflows
 
 After building/verifying, export each workflow from n8n (or via n8n-mcp) and commit the JSON

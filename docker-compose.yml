@@ -43,13 +43,43 @@ services:
       # generate one (e.g. `openssl rand -hex 16`) and set it in .env.
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
 
-      # --- F13 (LangSmith): uncomment once LANGCHAIN_* are set in .env ---
-      # LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2}
-      # LANGCHAIN_ENDPOINT: ${LANGCHAIN_ENDPOINT}
-      # LANGCHAIN_API_KEY: ${LANGCHAIN_API_KEY}
-      # LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT}
+      # F16 (workflow git backup): lets workflow_git_backup.json call n8n's own REST API
+      # (GET /api/v1/workflows) to export its own workflow JSON. Same key used externally by
+      # Claude Code's n8n-mcp registration (F1) -- reused here, not a separate credential.
+      N8N_API_KEY: ${N8N_API_KEY}
+
+      # F15 (data lifecycle): where the weekly backup workflow (data_lifecycle_maintenance.json)
+      # writes its JSON export, INSIDE the container. Must match the bind-mount target below so
+      # the file also lands on the host disk, outside the Docker-managed n8n_data volume.
+      # Treat this directory as secret-bearing (it includes tenants.api_key_hash/voice_proxy_key)
+      # -- never commit its contents.
+      BACKUP_DIR: ${BACKUP_DIR:-/home/node/backups}
+
+      # F13 (LangSmith observability): n8n's AI nodes are LangChain-based, so setting these env
+      # vars alone makes every AI Agent / judge-chain call trace automatically -- no workflow
+      # change needed for basic tracing. Safe to leave active even before you have a LangSmith
+      # account: LANGCHAIN_TRACING_V2 defaults to "false" (tracing off) until you set a real
+      # LANGCHAIN_API_KEY in .env and flip this to "true".
+      LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
+      LANGCHAIN_ENDPOINT: ${LANGCHAIN_ENDPOINT:-https://api.smith.langchain.com}
+      LANGCHAIN_API_KEY: ${LANGCHAIN_API_KEY:-}
+      LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT:-voicerag-automation}
+
+      # F16 (workflow git backup): staging directory for the weekly workflow-JSON export.
+      # Deliberately NOT the tracked workflows/ directory itself -- a raw automated export's
+      # JSON formatting/ordering would otherwise silently clobber hand-tuned committed files.
+      # Review and merge the staged export into workflows/ (manually or via Claude Code) before
+      # committing.
+      WORKFLOW_EXPORT_DIR: ${WORKFLOW_EXPORT_DIR:-/home/node/workflows-export}
+
+      # F16 (uptime/usage monitoring): operator inbox for the daily usage summary email.
+      OPS_EMAIL_TO: ${OPS_EMAIL_TO:-}
     volumes:
       - n8n_data:/home/node/.n8n
+      # F15: host-disk copy of weekly backups, outside the Docker-managed n8n_data volume.
+      - ./backups:/home/node/backups
+      # F16: host-disk staging area for the weekly workflow-JSON export (see note above).
+      - ./workflows-export:/home/node/workflows-export
 
 volumes:
   n8n_data:

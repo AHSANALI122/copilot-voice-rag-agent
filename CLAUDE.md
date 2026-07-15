@@ -60,16 +60,98 @@ later static frontends (voice page, embeddable widget, admin dashboard).
   (`session_id like 'eval-%'`) instead of a second judge.
 
 - **F12:** `README.md` added (entry point: overview, mermaid architecture diagrams, env var
-  table, F0–F5/F9/F10 quickstart) and this file brought current. F13–F19 not started; follow
-  the build order in `spec.md` ("Suggested Build Order") — Phase 1 core before Phase 2 polish
-  before Phase 3.
+  table, F0–F5/F9/F10 quickstart) and this file brought current.
+- **F14 (multi-tenancy):** built in source, **not yet deployed/verified live**. New
+  `supabase/06_tenants.sql`: `tenants` table (`id uuid`, `name`, `api_key_hash` — SHA-256 hex
+  digest, never plaintext — `voice_slug`, `voice_proxy_key`, `revoked_at`, `created_at`) and a
+  scalar `resolve_tenant_id(p_api_key text) returns text` function (always exactly one row,
+  NULL on no-match/revoked — mirrors the `check_and_increment_rate_limit()` gate-check
+  convention). Every webhook workflow (`ingestion.json`, `ingestion_status.json`,
+  `rag_query.json`) gained a `Resolve Tenant Key` → `IF Tenant Resolved` → `Respond 403
+  (Invalid Tenant Key)` gate right after `Check Webhook Secret` — **additive** to F10's shared
+  `X-Webhook-Secret`, not a replacement. `tenant_id` is no longer read from the request
+  body/query anywhere; every node that used to do `wh.body.tenant_id || wh.query.tenant_id ||
+  'default'` now reads the resolved value instead (`Validate Input`, `Prep`, `Prep Fail` in
+  ingestion; `Validate Input`, `Prep Judge` in rag_query — `Prep Judge` gets it via `Build
+  Context`, which now also threads `tenant_id` forward). `Postgres Chat Memory`'s `sessionKey`
+  is now `{tenant_id}:{session_id}` (was `session_id` alone). Voice path
+  (`ask_public_proxy.json`): a **separate**, lower-privilege `voice_proxy_key` (not the
+  tenant's real key) is looked up by a public `voice_slug` and forwarded as `X-Tenant-Key` — a
+  DB compromise can't leak a real tenant's live credential through the proxy path.
+  `frontend/voice.html` reads `?tenant=<voice_slug>` from the URL (persisted in
+  `localStorage`), sends it as a query param, and no longer sends a `tenant_id` body field.
+  **Breaking change handled:** `eval/run_eval.py` now calls `/ask` directly (not
+  `/ask-public`) with `WEBHOOK_SECRET`/`EVAL_TENANT_KEY` env vars, since the unauthenticated
+  `'default'`-tenant fallback it relied on no longer exists.
+
+- **F15 (data lifecycle):** built in source, **not yet deployed/verified live**. New
+  `supabase/07_data_lifecycle.sql`: `offboard_tenant(p_tenant_id uuid)` (hard-deletes every row
+  for a tenant — `documents`, `ingestion_jobs`, `judgements`, `usage`, chat-history rows, and
+  the `tenants` row itself — distinct from F14's `revoked_at` soft-suspend; `errors` rows are
+  deliberately kept as an operational log) and `prune_chat_memory(p_days default 30)` (deletes
+  aged `n8n_chat_histories` rows — since that table's schema isn't governed by any SQL file
+  here, the function auto-detects a timestamp column and raises a `NOTICE` instead of guessing
+  if none is found; verify against the live table before trusting it). New
+  `workflows/document_delete.json` (`DELETE /document`, reuses F14's tenant-resolution gate and
+  the exact delete-by-`{tenant_id,source}` query already proven in `ingestion.json`'s
+  `PG - Delete Old Chunks (dedup)` — document *update* needed no new work, that existing node
+  already deletes-then-reinserts). New `workflows/data_lifecycle_maintenance.json` (weekly
+  Schedule Trigger; one branch prunes chat memory, the other sequentially dumps every critical
+  table to JSON and writes it via `BACKUP_DIR` — an n8n-native SELECT-to-JSON export, **not** a
+  real `pg_dump`; the sequential chain, not a fan-in, is deliberate — n8n has no built-in
+  "wait for N parallel branches" join without a Merge node, so the dumps run one after another
+  into a single Code node that assembles the final payload). New env var `BACKUP_DIR`
+  (default `/home/node/backups`, bind-mounted to `./backups` on the host, already git-ignored).
+
+- **F13 (observability):** built in source, **not yet deployed/verified live**. Core tracing is
+  just env vars (`LANGCHAIN_TRACING_V2` etc., already staged in `docker-compose.yml`/
+  `.env.example` with safe off-by-default fallbacks) — n8n's AI nodes are LangChain-based, so
+  every `AI Agent`/`Judge Chain` call traces automatically once `LANGCHAIN_API_KEY` is set, no
+  workflow change needed for that part. What *did* need workflow changes: a `channel` field
+  (`'voice'` | `'text'`) threaded through `rag_query.json`'s `Validate Input` → `Build Context`
+  → `Prep Judge` → `Parse Verdict`/`Judge Error`/`Apply Verdict` (`ask_public_proxy.json`'s
+  `Proxy to /ask` now tags forwarded requests `channel: 'voice'` by default, overridable by the
+  caller's own body — `frontend/voice.html` tags spoken input `'voice'` and typed input
+  `'text'` explicitly); and a best-effort `IF LangSmith Enabled` → `LangSmith - Find Run` →
+  `LangSmith - Post Feedback` branch off `Log Verdict` that tries to attach the F5 judge's
+  verdict as LangSmith feedback. **This feedback-attachment path is explicitly unverified** —
+  there's no confirmed way to retrieve a LangSmith `run_id` from inside the same n8n execution,
+  so it guesses at the `/runs/query` request shape (see the `notes` on the `LangSmith - Find
+  Run` node); it fails open (`onError: continueErrorOutput`, never blocks `/ask`) and has a
+  fallback: F14's tenant-prefixed `session_id` already makes traces tenant-filterable in the
+  LangSmith UI even if this feedback call never finds a match. New `eval/
+  upload_langsmith_dataset.py` (first non-stdlib dependency in `eval/` — the `langsmith`
+  package; justified as a one-time admin script, not part of the live pipeline) uploads the F11
+  golden dataset as a LangSmith Dataset.
+
+- **F16 (uptime monitoring & health):** built in source, **not yet deployed/verified live**.
+  New `workflows/health_check.json` (`GET /health`, intentionally unauthenticated like
+  `/ask-public` — must be publicly pingable by UptimeRobot; pings Supabase (`select 1`) and
+  Gemini in parallel via a `Merge` node — a genuine 2-input join, unlike F15's sequential
+  N-table dump chain, since a `Merge` node's whole purpose is waiting on exactly its defined
+  inputs before firing once; returns HTTP 503 + `{"status":"degraded",...}` if either dependency
+  is down, 200 + `{"status":"ok"}` otherwise, so a plain UptimeRobot HTTP monitor catches
+  "degraded" without needing its keyword-match feature). New
+  `workflows/daily_usage_summary.json` (per-tenant request/error counts over the last 24h,
+  emailed via a new Gmail OAuth2 credential to `OPS_EMAIL_TO`). New
+  `workflows/workflow_git_backup.json` (calls n8n's own REST API — `GET /api/v1/workflows`,
+  `X-N8N-API-KEY` header reusing the F1 `N8N_API_KEY` — to export every workflow, sanitizes
+  real credential IDs back to this repo's `REPLACE_WITH_..._ID` placeholder convention, and
+  writes to `WORKFLOW_EXPORT_DIR`, a **staging** directory, deliberately not the tracked
+  `workflows/` itself, since a raw automated export would clobber hand-tuned committed JSON).
+  **n8n cannot run `git commit`** (no native git/shell-exec node) — the actual commit of a
+  reviewed export into `workflows/` is a deliberate manual/external step (host script or
+  Claude-Code-driven), not something this workflow does itself. New env vars `OPS_EMAIL_TO` and
+  `WORKFLOW_EXPORT_DIR`, each with a matching bind mount (`./workflows-export`, git-ignored,
+  alongside F15's `./backups`).
+
+All of F13–F16 are now built in source this pass, in the order actually used in this repo
+(F14 → F15 → F13 → F16 — F14 first since F15/F13 both build on the authenticated tenant model
+it introduces), not `spec.md`'s original numbering. None have been deployed/verified live yet —
+same "built vs. deployed" gap F1–F4 originally had before F1–F4 were verified.
 
 **Known TODOs in F3/F4:** F3's vector-insert error branch is wired but only the bad-file
-branch has been exercised. **F14 (multi-tenancy) is still not built**: `tenant_id` is a
-client-supplied string (default `'default'`), not authenticated by a `tenants`/key-hash table;
-F9's rate limiting and F10's SQL isolation wall both work against this unauthenticated string,
-which is the best identity primitive available pre-F14. Chat memory is still keyed on
-`session_id` alone, not `{tenant_id}:{session_id}`.
+branch has been exercised.
 
 ## Commands
 
@@ -103,7 +185,8 @@ Data & control flow:
   async: extract → split (chunk 1000 / overlap 150) → Gemini `gemini-embedding-001`
   (3072-dim) → Supabase vector insert → update `ingestion_jobs`. Never make ingestion
   synchronous (large PDFs time out the webhook and leave half-indexed data).
-- **Query (F4/F10):** `POST /ask` → (F9/F10: validate input, rate-limit, header-auth gates) →
+- **Query (F4/F10/F14):** `POST /ask` → (F10: `X-Webhook-Secret` gate; F14: `X-Tenant-Key` →
+  `resolve_tenant_id()` gate; F9: validate input, rate-limit) →
   `Embed Query` (HTTP Request straight to Gemini's `embedContent`, top 5) → `Retrieve Chunks`
   (Postgres RPC to `match_documents(embedding, tenant_id, ...)`, `tenant_id` a required SQL
   param — see F10 below) → `Build Context` Code node (assembles `<context>` + de-duplicated
@@ -119,21 +202,29 @@ Data & control flow:
   no ANN index — pgvector caps indexes at 2000 dims) and `gemini-flash-latest`. The n8n
   embeddings node exposes `modelName` but not `outputDimensionality`. First call to a Gemini
   3.x "thinking" model may transiently "fetch failed"; retry.
-- **Voice (F7/F10):** static HTML using browser Web Speech API → `/ask-public` webhook (a
-  thin, unauthenticated proxy that injects `WEBHOOK_SECRET` server-side before relaying to
-  `/ask` — the page itself never holds a secret). Requires CORS Allowed Origins set on the
-  `/ask-public` Webhook node (specific domains, never `*`); `/ask` itself sets no CORS since
-  it's not meant to be called from a browser directly.
+- **Voice (F7/F10/F14):** static HTML using browser Web Speech API → `/ask-public` webhook (a
+  thin, unauthenticated-to-the-browser proxy that resolves the page's public `?tenant=` slug to
+  a separate, lower-privilege `voice_proxy_key` and injects both it and `WEBHOOK_SECRET`
+  server-side before relaying to `/ask` — the page itself never holds any secret, only a public
+  slug). Requires CORS Allowed Origins set on the `/ask-public` Webhook node (specific domains,
+  never `*`); `/ask` itself sets no CORS since it's not meant to be called from a browser
+  directly.
 - **Claude Code ↔ n8n (F1):** the `n8n-mcp` server lets Claude list/create/manage workflows.
+- **Monitoring (F16):** `GET /health` (intentionally unauthenticated, no tenant data leaked)
+  pings Supabase + Gemini and returns 200 `{"status":"ok"}` or 503 `{"status":"degraded"}` —
+  UptimeRobot polls it every 5 min. A daily email and a weekly self-export of every workflow's
+  JSON (sanitized, staged outside `workflows/` for manual review) round out F16.
 
 Cross-cutting invariants (these are hard-won "critic findings" — do not regress them):
-- **Multi-tenancy (F14, partially landed via F10):** every chunk carries `tenant_id` in
-  metadata; `match_documents()` takes `tenant_id` as a **separate required SQL param** (not
-  just a jsonb filter) so isolation survives an app-layer bug — this part is done
-  (`supabase/05_security_hardening.sql`). **Not yet done:** there is no `tenants` table or
-  per-tenant key auth, so `tenant_id` is still a client-supplied, unauthenticated string
-  (default `'default'`); chat memory key is still `session_id` alone, not
-  `{tenant_id}:{session_id}`. Tenant keys as SHA-256 hashes is F14 future work.
+- **Multi-tenancy (F14, done):** every chunk carries `tenant_id` in metadata;
+  `match_documents()` takes `tenant_id` as a **separate required SQL param** (not just a jsonb
+  filter) so isolation survives an app-layer bug (`supabase/05_security_hardening.sql`).
+  `tenant_id` is now **authenticated**: a `tenants` table (`supabase/06_tenants.sql`) maps a
+  SHA-256-hashed `X-Tenant-Key` to a real tenant, resolved server-side by
+  `resolve_tenant_id()` — the client can no longer just declare which tenant it is. Chat memory
+  key is `{tenant_id}:{session_id}`, not `session_id` alone, so two tenants can never collide
+  on the same session. The voice path never holds a tenant's real key — only a public
+  `voice_slug`, mapped server-side to a separate `voice_proxy_key`.
 - **Prompt-injection defense (F10):** retrieved chunks are wrapped in `<context>…</context>`
   and the system prompt treats context as DATA, not INSTRUCTIONS. The F5 judge's prompt also
   explicitly flags an answer that appears to follow an instruction embedded in context as
@@ -141,18 +232,28 @@ Cross-cutting invariants (these are hard-won "critic findings" — do not regres
 - **Hallucination guard (F5):** an LLM-as-judge verifies faithfulness. `JUDGE_MODE` env
   switches `blocking` vs `async` (async is default — voice can't afford double latency; a
   judge 429/timeout must never block the user's answer).
+- **Observability (F13, done, feedback-attachment best-effort):** every AI Agent/judge call
+  traces to LangSmith automatically once `LANGCHAIN_API_KEY` is set (env-var-only, no workflow
+  change). A `channel` field (`voice`/`text`) rides alongside `tenant_id` through the whole
+  request for trace metadata. Attaching the judge's verdict as LangSmith feedback is unverified
+  (no confirmed way to fetch a run's `run_id` from inside the same execution) and fails open —
+  the tenant-prefixed `session_id` from F14 is the fallback debugging trail either way.
 - **Rate limiting (F9):** per-tenant request counting in a Supabase `usage` table (atomic
   `check_and_increment_rate_limit()`) so one tenant can't exhaust the shared Gemini quota.
   Gemini 429s use n8n Retry-on-Fail (3x, fixed interval — documented deviation from "exponential").
 - **Webhook auth (F10):** `/ingest`, `/ingest/status`, `/ask` require an `X-Webhook-Secret`
   header (`WEBHOOK_SECRET` env, no default — fails closed). The only unauthenticated webhook
   is `/ask-public`, a deliberate thin proxy that injects the secret server-side.
-- **Data lifecycle (F15):** re-ingesting a source deletes its old chunks first; failed
-  ingestion jobs clean up their partial chunks. No orphan/duplicate chunks allowed.
+- **Data lifecycle (F15, done):** re-ingesting a source deletes its old chunks first; failed
+  ingestion jobs clean up their partial chunks. No orphan/duplicate chunks allowed. A tenant can
+  be fully deleted (`offboard_tenant()`, hard delete, everywhere) or an individual document
+  removed (`DELETE /document`). Chat memory older than 30 days is pruned weekly. A weekly
+  JSON export of critical tables backs up outside the n8n Docker volume — a logical export, not
+  a real `pg_dump`/`pg_restore` pair; restore is a manual re-insert procedure (see `SETUP.md`
+  F15), and it must actually be exercised at least once — an untested backup isn't a backup.
 
 Supabase is the single datastore: `documents` (pgvector), `ingestion_jobs`, `errors`, `usage`,
-`judgements`, and Postgres chat memory — all defined via SQL in the SQL Editor. (`tenants` is
-F14 future work, not yet created.)
+`judgements`, `tenants`, and Postgres chat memory — all defined via SQL in the SQL Editor.
 
 ## Key files
 
@@ -160,19 +261,26 @@ F14 future work, not yet created.)
   Start here; it points to `SETUP.md` for detail.
 - `spec.md` — the source of truth for all features and acceptance criteria. Read the
   relevant F-section before implementing or changing anything.
-- `SETUP.md` — interactive build runbook, one section per feature (F1–F11 so far); run SQL
+- `SETUP.md` — interactive build runbook, one section per feature (F1–F16 so far); run SQL
   files and re-import/attach-credentials steps in order.
-- `supabase/01_schema.sql` … `05_security_hardening.sql` — run in the Supabase SQL Editor, in
+- `supabase/01_schema.sql` … `07_data_lifecycle.sql` — run in the Supabase SQL Editor, in
   numeric order (later files alter/replace objects the earlier ones create).
 - `workflows/*.json` — importable n8n workflow scaffolds (credential IDs are placeholders to
   reattach after import; `settings.errorWorkflow` is a placeholder workflow-ID reference to the
-  F9 error handler; node typeVersions target n8n 2.11.x and may need UI tweaks).
+  F9 error handler; node typeVersions target n8n 2.11.x and may need UI tweaks). Includes F15's
+  `document_delete.json`/`data_lifecycle_maintenance.json` and F16's `health_check.json`/
+  `daily_usage_summary.json`/`workflow_git_backup.json`.
 - `docker-compose.yml` — n8n container. Env vars are placeholders to be uncommented as
-  features land (WEBHOOK_URL for F6, LANGCHAIN_* for F13); `RATE_LIMIT_PER_MINUTE` (F9) and
-  `WEBHOOK_SECRET` (F10, no default) are already active.
+  features land (WEBHOOK_URL for F6); `RATE_LIMIT_PER_MINUTE` (F9), `WEBHOOK_SECRET` (F10, no
+  default), `BACKUP_DIR` (F15, `./backups` bind mount), `LANGCHAIN_*` (F13, safe defaults),
+  `N8N_API_KEY`/`WORKFLOW_EXPORT_DIR` (F16, `./workflows-export` bind mount), and
+  `OPS_EMAIL_TO` (F16) are already active.
 - `.env` (git-ignored) / `.env.example` — real vs template config.
+- `./backups/` (git-ignored, F15) — weekly backup JSON exports; secret-bearing, never commit.
+- `./workflows-export/` (git-ignored, F16) — weekly workflow-JSON export staging area; review
+  and merge into `workflows/` by hand before committing (n8n cannot `git commit` itself).
 - `eval/` — F11 golden-dataset testing harness (`golden_dataset.json`, `run_eval.py`,
-  `generate_sample_pdf.py` + the fixture it produces).
+  `generate_sample_pdf.py` + the fixture it produces); `upload_langsmith_dataset.py` (F13).
 
 ## Conventions
 
@@ -182,4 +290,6 @@ F14 future work, not yet created.)
   rather than relying on defaults.
 - Free-tier caveats that shape design (see spec.md "Important Notes"): Gemini free tier may
   use data for model improvement (privacy risk for real clients); Web Speech API is
-  Chrome/Edge-only; single n8n instance = single point of failure.
+  Chrome/Edge-only; single n8n instance = single point of failure — F16's UptimeRobot monitor
+  now gives fast *detection* of that failure mode, not true HA (still needs a paid queue-mode
+  setup for that).

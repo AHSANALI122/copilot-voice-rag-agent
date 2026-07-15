@@ -52,9 +52,61 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "select status, chunks_count, error, updated_at\nfrom ingestion_jobs\nwhere job_id = $1",
+        "query": "select resolve_tenant_id($1) as tenant_id",
         "options": {
-          "queryReplacement": "={{ $json.query.job_id }}"
+          "queryReplacement": "={{ $json.headers['x-tenant-key'] }}"
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000006",
+      "name": "Resolve Tenant Key",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [520, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "tenant-resolved-1",
+              "leftValue": "={{ $json.tenant_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000007",
+      "name": "IF Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [650, 460]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000008",
+      "name": "Respond 403 (Invalid Tenant Key)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [650, 600]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select status, chunks_count, error, updated_at\nfrom ingestion_jobs\nwhere job_id = $1 and tenant_id = $2",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook GET /ingest/status').first().json.query.job_id, $('Resolve Tenant Key').first().json.tenant_id] }}"
         }
       },
       "id": "a1b2c3d4-0001-4000-8000-000000000002",
@@ -88,8 +140,17 @@
     },
     "Check Webhook Secret": {
       "main": [
-        [{ "node": "Postgres - Lookup Job", "type": "main", "index": 0 }],
+        [{ "node": "Resolve Tenant Key", "type": "main", "index": 0 }],
         [{ "node": "Respond 403", "type": "main", "index": 0 }]
+      ]
+    },
+    "Resolve Tenant Key": {
+      "main": [[{ "node": "IF Tenant Resolved", "type": "main", "index": 0 }]]
+    },
+    "IF Tenant Resolved": {
+      "main": [
+        [{ "node": "Postgres - Lookup Job", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key)", "type": "main", "index": 0 }]
       ]
     },
     "Postgres - Lookup Job": {

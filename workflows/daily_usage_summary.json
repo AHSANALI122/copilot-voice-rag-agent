@@ -1,0 +1,95 @@
+{
+  "name": "F16 - Daily Usage Summary",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "days", "daysInterval": 1, "triggerAtHour": 9 }]
+        }
+      },
+      "id": "f1600000-0016-4000-8000-000000000001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select coalesce(t.name, u.tenant_id) as tenant_name, u.tenant_id, sum(u.request_count) as requests\nfrom usage u\nleft join tenants t on t.id::text = u.tenant_id\nwhere u.window_start > now() - interval '1 day'\ngroup by t.name, u.tenant_id\norder by requests desc",
+        "options": {}
+      },
+      "id": "f1600000-0016-4000-8000-000000000002",
+      "name": "PG - Aggregate Usage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [420, 300],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select coalesce(t.name, e.tenant_id) as tenant_name, e.tenant_id, count(*) as error_count\nfrom errors e\nleft join tenants t on t.id::text = e.tenant_id\nwhere e.created_at > now() - interval '1 day'\ngroup by t.name, e.tenant_id\norder by error_count desc",
+        "options": {}
+      },
+      "id": "f1600000-0016-4000-8000-000000000003",
+      "name": "PG - Aggregate Errors",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [640, 300],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F16: reference each aggregate by node name -- reliable regardless of row counts (including\n// zero rows on a quiet day, since both queries run with alwaysOutputData so they still emit\n// at least one -- possibly empty-valued -- item).\nconst usageRows = $('PG - Aggregate Usage').all().map((i) => i.json).filter((r) => r && r.tenant_id != null);\nconst errorRows = $('PG - Aggregate Errors').all().map((i) => i.json).filter((r) => r && r.tenant_id != null);\nconst errorByTenant = Object.fromEntries(errorRows.map((r) => [r.tenant_id, r.error_count]));\n\nconst today = new Date().toISOString().slice(0, 10);\nlet lines = [];\nlines.push('VoiceRAG daily usage summary -- ' + today);\nlines.push('');\nif (!usageRows.length) {\n  lines.push('No requests in the last 24h.');\n} else {\n  lines.push('Tenant                          Requests   Errors');\n  for (const r of usageRows) {\n    const name = String(r.tenant_name || r.tenant_id).padEnd(32);\n    const reqs = String(r.requests).padStart(8);\n    const errs = String(errorByTenant[r.tenant_id] || 0).padStart(8);\n    lines.push(name + reqs + '   ' + errs);\n  }\n}\nconst totalErrors = errorRows.reduce((sum, r) => sum + Number(r.error_count || 0), 0);\nif (totalErrors > 0) {\n  lines.push('');\n  lines.push('Total errors (all tenants, last 24h): ' + totalErrors);\n}\nreturn [{ json: { subject: 'VoiceRAG daily usage -- ' + today, body: lines.join('\\n') } }];"
+      },
+      "id": "f1600000-0016-4000-8000-000000000004",
+      "name": "Code - Build Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $env.OPS_EMAIL_TO }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "f1600000-0016-4000-8000-000000000005",
+      "name": "Gmail - Send Summary",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1060, 300],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_WITH_GMAIL_CRED_ID", "name": "Gmail" }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [[{ "node": "PG - Aggregate Usage", "type": "main", "index": 0 }]]
+    },
+    "PG - Aggregate Usage": {
+      "main": [[{ "node": "PG - Aggregate Errors", "type": "main", "index": 0 }]]
+    },
+    "PG - Aggregate Errors": {
+      "main": [[{ "node": "Code - Build Summary", "type": "main", "index": 0 }]]
+    },
+    "Code - Build Summary": {
+      "main": [[{ "node": "Gmail - Send Summary", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

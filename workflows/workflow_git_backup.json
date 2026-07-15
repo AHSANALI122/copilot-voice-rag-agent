@@ -1,0 +1,108 @@
+{
+  "name": "F16 - Workflow Git Backup",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "weeks", "weeksInterval": 1, "triggerAtDay": [0], "triggerAtHour": 4 }
+          ]
+        }
+      },
+      "id": "c1600000-0016-4000-8000-000000000001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://localhost:5678/api/v1/workflows",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "X-N8N-API-KEY", "value": "={{ $env.N8N_API_KEY }}" }]
+        },
+        "options": {}
+      },
+      "id": "c1600000-0016-4000-8000-000000000002",
+      "name": "HTTP - List Workflows",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "data",
+        "options": {}
+      },
+      "id": "c1600000-0016-4000-8000-000000000003",
+      "name": "Split Out",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://localhost:5678/api/v1/workflows/' + $json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "X-N8N-API-KEY", "value": "={{ $env.N8N_API_KEY }}" }]
+        },
+        "options": {}
+      },
+      "id": "c1600000-0016-4000-8000-000000000004",
+      "name": "HTTP - Get Workflow JSON",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [860, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// F16: strip real credential IDs back to this repo's REPLACE_WITH_..._ID placeholder\n// convention before writing to disk -- a raw export would otherwise overwrite the committed\n// placeholder convention with live internal credential IDs (see SETUP.md/CLAUDE.md: never\n// bake real IDs into committed workflow JSON).\nconst CRED_PLACEHOLDER = {\n  postgres: 'REPLACE_WITH_POSTGRES_CRED_ID',\n  supabaseApi: 'REPLACE_WITH_SUPABASE_CRED_ID',\n  googlePalmApi: 'REPLACE_WITH_GEMINI_CRED_ID',\n  gmailOAuth2: 'REPLACE_WITH_GMAIL_CRED_ID'\n};\nconst wf = JSON.parse(JSON.stringify($json));\nfor (const node of (wf.nodes || [])) {\n  if (!node.credentials) continue;\n  for (const credType of Object.keys(node.credentials)) {\n    const placeholder = CRED_PLACEHOLDER[credType] || ('REPLACE_WITH_' + credType.toUpperCase() + '_CRED_ID');\n    node.credentials[credType].id = placeholder;\n  }\n}\nif (wf.settings && wf.settings.errorWorkflow) {\n  wf.settings.errorWorkflow = 'REPLACE_WITH_ERROR_WORKFLOW_ID';\n}\nwf.active = false; // committed JSON is always inactive; activation is a manual post-import step\n// Drop instance-specific fields the committed files never carry.\ndelete wf.id; delete wf.versionId; delete wf.meta; delete wf.tags;\ndelete wf.createdAt; delete wf.updatedAt; delete wf.pinData; delete wf.shared;\nconst safeName = String(wf.name || 'workflow').replace(/[^a-z0-9\\- ]/gi, '').trim().replace(/\\s+/g, '_').toLowerCase();\nconst jsonStr = JSON.stringify(wf, null, 2) + '\\n';\nreturn { json: { fileName: safeName + '.json' }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(jsonStr, 'utf-8'), safeName + '.json', 'application/json') } };"
+      },
+      "id": "c1600000-0016-4000-8000-000000000005",
+      "name": "Code - Sanitize Workflow",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 300]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ ($env.WORKFLOW_EXPORT_DIR || '/home/node/workflows-export') + '/' + $json.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "c1600000-0016-4000-8000-000000000006",
+      "name": "Write Workflow File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [1300, 300]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [[{ "node": "HTTP - List Workflows", "type": "main", "index": 0 }]]
+    },
+    "HTTP - List Workflows": {
+      "main": [[{ "node": "Split Out", "type": "main", "index": 0 }]]
+    },
+    "Split Out": {
+      "main": [[{ "node": "HTTP - Get Workflow JSON", "type": "main", "index": 0 }]]
+    },
+    "HTTP - Get Workflow JSON": {
+      "main": [[{ "node": "Code - Sanitize Workflow", "type": "main", "index": 0 }]]
+    },
+    "Code - Sanitize Workflow": {
+      "main": [[{ "node": "Write Workflow File", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

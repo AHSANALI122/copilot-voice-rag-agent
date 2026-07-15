@@ -1,0 +1,274 @@
+{
+  "name": "F15 - Document Delete",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "DELETE",
+        "path": "document",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d1500000-0015-4000-8000-000000000001",
+      "name": "Webhook DELETE /document",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "d1500000-0015-4000-8000-0000000000w1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "secret-match-1",
+              "leftValue": "={{ $json.headers['x-webhook-secret'] }}",
+              "rightValue": "={{ $env.WEBHOOK_SECRET }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d1500000-0015-4000-8000-000000000002",
+      "name": "Check Webhook Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [200, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"forbidden\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "d1500000-0015-4000-8000-000000000003",
+      "name": "Respond 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [200, 20]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": {
+          "queryReplacement": "={{ $json.headers['x-tenant-key'] }}"
+        }
+      },
+      "id": "d1500000-0015-4000-8000-000000000004",
+      "name": "Resolve Tenant Key",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [280, 100],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "tenant-resolved-1",
+              "leftValue": "={{ $json.tenant_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d1500000-0015-4000-8000-000000000005",
+      "name": "IF Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [300, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "d1500000-0015-4000-8000-000000000006",
+      "name": "Respond 403 (Invalid Tenant Key)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [300, 340]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F15: cheap shape check before any delete. tenant_id is the authenticated value\n// resolved from X-Tenant-Key (F14), never client-supplied.\nconst wh = $('Webhook DELETE /document').first().json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || '';\nconst tenant_id = $('Resolve Tenant Key').first().json.tenant_id;\nlet error = '';\nif (!source) error = 'missing source (filename)';\nreturn [{ json: { valid: !error, error, tenant_id, source } }];"
+      },
+      "id": "d1500000-0015-4000-8000-000000000007",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "valid-input-1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d1500000-0015-4000-8000-000000000008",
+      "name": "IF Valid Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [560, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": $json.error } }}",
+        "options": { "responseCode": 400 }
+      },
+      "id": "d1500000-0015-4000-8000-000000000009",
+      "name": "Respond 400 (Invalid Input)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [560, 140]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select check_and_increment_rate_limit($1, $2, 60) as allowed",
+        "options": {
+          "queryReplacement": "={{ [$('Validate Input').item.json.tenant_id, Number($env.RATE_LIMIT_PER_MINUTE) || 10] }}"
+        }
+      },
+      "id": "d1500000-0015-4000-8000-000000000010",
+      "name": "Rate Limit Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [700, 300],
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "rate-limit-ok-1",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d1500000-0015-4000-8000-000000000011",
+      "name": "IF Rate Limit OK",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [840, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"rate limit exceeded, try again shortly\" } }}",
+        "options": { "responseCode": 429 }
+      },
+      "id": "d1500000-0015-4000-8000-000000000012",
+      "name": "Respond 429",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [840, 140]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata @> $1::jsonb returning id",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ tenant_id: $('Validate Input').item.json.tenant_id, source: $('Validate Input').item.json.source }) }}"
+        }
+      },
+      "id": "d1500000-0015-4000-8000-000000000013",
+      "name": "PG - Delete Chunks",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [980, 300],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"deleted_chunks\": $input.all().length && $input.all()[0].json && $input.all()[0].json.id !== undefined ? $input.all().length : 0, \"source\": $('Validate Input').item.json.source, \"tenant_id\": $('Validate Input').item.json.tenant_id } }}",
+        "options": {}
+      },
+      "id": "d1500000-0015-4000-8000-000000000014",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Webhook DELETE /document": {
+      "main": [[{ "node": "Check Webhook Secret", "type": "main", "index": 0 }]]
+    },
+    "Check Webhook Secret": {
+      "main": [
+        [{ "node": "Resolve Tenant Key", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403", "type": "main", "index": 0 }]
+      ]
+    },
+    "Resolve Tenant Key": {
+      "main": [[{ "node": "IF Tenant Resolved", "type": "main", "index": 0 }]]
+    },
+    "IF Tenant Resolved": {
+      "main": [
+        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Input": {
+      "main": [[{ "node": "IF Valid Input", "type": "main", "index": 0 }]]
+    },
+    "IF Valid Input": {
+      "main": [
+        [{ "node": "Rate Limit Check", "type": "main", "index": 0 }],
+        [{ "node": "Respond 400 (Invalid Input)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Rate Limit Check": {
+      "main": [[{ "node": "IF Rate Limit OK", "type": "main", "index": 0 }]]
+    },
+    "IF Rate Limit OK": {
+      "main": [
+        [{ "node": "PG - Delete Chunks", "type": "main", "index": 0 }],
+        [{ "node": "Respond 429", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Delete Chunks": {
+      "main": [[{ "node": "Respond 200", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

@@ -1,0 +1,187 @@
+{
+  "name": "F15 - Scheduled Maintenance",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "weeks", "weeksInterval": 1, "triggerAtDay": [0], "triggerAtHour": 3 }
+          ]
+        }
+      },
+      "id": "b1500000-0015-4000-8000-000000000001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select prune_chat_memory(30)",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000002",
+      "name": "PG - Prune Old Chat Memory",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 180],
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from documents",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000003",
+      "name": "PG - Dump Documents",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from ingestion_jobs",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000004",
+      "name": "PG - Dump Ingestion Jobs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [640, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from judgements",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000005",
+      "name": "PG - Dump Judgements",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [820, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from usage",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000006",
+      "name": "PG - Dump Usage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1000, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from errors",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000007",
+      "name": "PG - Dump Errors",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1180, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from tenants",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000008",
+      "name": "PG - Dump Tenants",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1360, 460],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F15: assemble a JSON export of every critical table. NOT a real pg_dump (no such n8n\n// node exists) -- a logical export, restorable only by re-inserting rows, not pg_restore.\n// SECURITY: the tenants dump includes api_key_hash and voice_proxy_key -- treat this file\n// as secret-bearing, same as .env (excluded from git, restricted permissions).\nconst pull = (name) => $(name).all().map((i) => i.json);\nconst payload = {\n  exported_at: new Date().toISOString(),\n  documents: pull('PG - Dump Documents'),\n  ingestion_jobs: pull('PG - Dump Ingestion Jobs'),\n  judgements: pull('PG - Dump Judgements'),\n  usage: pull('PG - Dump Usage'),\n  errors: pull('PG - Dump Errors'),\n  tenants: pull('PG - Dump Tenants')\n};\nconst jsonStr = JSON.stringify(payload, null, 2);\nconst fileName = 'backup-' + new Date().toISOString().slice(0, 10) + '.json';\nconst buffer = Buffer.from(jsonStr, 'utf-8');\nreturn [{\n  json: { fileName },\n  binary: { data: await this.helpers.prepareBinaryData(buffer, fileName, 'application/json') }\n}];"
+      },
+      "id": "b1500000-0015-4000-8000-000000000009",
+      "name": "Code - Assemble Backup JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 460]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ ($env.BACKUP_DIR || '/backups') + '/' + $json.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "b1500000-0015-4000-8000-000000000010",
+      "name": "Write Backup File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [1720, 460]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          { "node": "PG - Prune Old Chat Memory", "type": "main", "index": 0 },
+          { "node": "PG - Dump Documents", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "PG - Dump Documents": {
+      "main": [[{ "node": "PG - Dump Ingestion Jobs", "type": "main", "index": 0 }]]
+    },
+    "PG - Dump Ingestion Jobs": {
+      "main": [[{ "node": "PG - Dump Judgements", "type": "main", "index": 0 }]]
+    },
+    "PG - Dump Judgements": {
+      "main": [[{ "node": "PG - Dump Usage", "type": "main", "index": 0 }]]
+    },
+    "PG - Dump Usage": {
+      "main": [[{ "node": "PG - Dump Errors", "type": "main", "index": 0 }]]
+    },
+    "PG - Dump Errors": {
+      "main": [[{ "node": "PG - Dump Tenants", "type": "main", "index": 0 }]]
+    },
+    "PG - Dump Tenants": {
+      "main": [[{ "node": "Code - Assemble Backup JSON", "type": "main", "index": 0 }]]
+    },
+    "Code - Assemble Backup JSON": {
+      "main": [[{ "node": "Write Backup File", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

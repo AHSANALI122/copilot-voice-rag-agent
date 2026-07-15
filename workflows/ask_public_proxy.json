@@ -19,18 +19,71 @@
     },
     {
       "parameters": {
+        "operation": "executeQuery",
+        "query": "select voice_proxy_key from tenants where voice_slug = $1 and revoked_at is null",
+        "options": {
+          "queryReplacement": "={{ $json.query.tenant }}"
+        }
+      },
+      "id": "a5000000-0010-4000-8000-000000000004",
+      "name": "Resolve Voice Tenant",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [280, 180],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "voice-tenant-resolved-1",
+              "leftValue": "={{ $json.voice_proxy_key }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a5000000-0010-4000-8000-000000000005",
+      "name": "IF Voice Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"unknown tenant\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "a5000000-0010-4000-8000-000000000006",
+      "name": "Respond 403 (Unknown Tenant)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [300, 440]
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "http://localhost:5678/webhook/ask",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
             { "name": "Content-Type", "value": "application/json" },
-            { "name": "X-Webhook-Secret", "value": "={{ $env.WEBHOOK_SECRET }}" }
+            { "name": "X-Webhook-Secret", "value": "={{ $env.WEBHOOK_SECRET }}" },
+            { "name": "X-Tenant-Key", "value": "={{ $json.voice_proxy_key }}" }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "jsonBody": "={{ JSON.stringify(Object.assign({ channel: 'voice' }, $('Webhook POST /ask-public').first().json.body)) }}",
         "options": {
           "response": { "response": { "neverError": true, "fullResponse": true } }
         }
@@ -59,7 +112,16 @@
   ],
   "connections": {
     "Webhook POST /ask-public": {
-      "main": [[{ "node": "Proxy to /ask", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Resolve Voice Tenant", "type": "main", "index": 0 }]]
+    },
+    "Resolve Voice Tenant": {
+      "main": [[{ "node": "IF Voice Tenant Resolved", "type": "main", "index": 0 }]]
+    },
+    "IF Voice Tenant Resolved": {
+      "main": [
+        [{ "node": "Proxy to /ask", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Unknown Tenant)", "type": "main", "index": 0 }]
+      ]
     },
     "Proxy to /ask": {
       "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]

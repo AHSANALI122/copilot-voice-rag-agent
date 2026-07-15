@@ -51,8 +51,60 @@
     },
     {
       "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": {
+          "queryReplacement": "={{ $json.headers['x-tenant-key'] }}"
+        }
+      },
+      "id": "c3000000-0003-4000-8000-000000000026",
+      "name": "Resolve Tenant Key",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [260, 100],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "tenant-resolved-1",
+              "leftValue": "={{ $json.tenant_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c3000000-0003-4000-8000-000000000027",
+      "name": "IF Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [280, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "c3000000-0003-4000-8000-000000000028",
+      "name": "Respond 403 (Invalid Tenant Key)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [280, 340]
+    },
+    {
+      "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// F9: cheap shape checks before any DB call. tenant_id/source read the same way\n// the existing Prep node does (body -> query -> 'default').\nconst inputs = $input.all();\nconst wh = $('Webhook POST /ingest').first().json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || '';\nconst tenant_id = (wh.body && wh.body.tenant_id) || (wh.query && wh.query.tenant_id) || 'default';\nconst MAX_BYTES = 15 * 1024 * 1024; // 15MB hard cap\nconst bin = inputs[0] && inputs[0].binary && inputs[0].binary.file;\nlet error = '';\nif (!bin) error = 'missing file (multipart field \"file\")';\nelse if (!source) error = 'missing source (filename)';\nelse if (bin.fileSize != null && Number(bin.fileSize) > MAX_BYTES) error = 'file too large (max 15MB)';\n// Code nodes drop binary data unless explicitly forwarded -- Extract From File downstream needs it.\nreturn [{ json: { valid: !error, error, tenant_id, source }, binary: inputs[0] ? inputs[0].binary : undefined }];"
+        "jsCode": "// F9: cheap shape checks before any DB call. F14: tenant_id is the authenticated value\n// resolved from X-Tenant-Key, never client-supplied.\nconst inputs = $input.all();\nconst wh = $('Webhook POST /ingest').first().json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || '';\nconst tenant_id = $('Resolve Tenant Key').first().json.tenant_id;\nconst MAX_BYTES = 15 * 1024 * 1024; // 15MB hard cap\nconst bin = inputs[0] && inputs[0].binary && inputs[0].binary.file;\nlet error = '';\nif (!bin) error = 'missing file (multipart field \"file\")';\nelse if (!source) error = 'missing source (filename)';\nelse if (bin.fileSize != null && Number(bin.fileSize) > MAX_BYTES) error = 'file too large (max 15MB)';\n// Code nodes drop binary data unless explicitly forwarded -- Extract From File downstream needs it.\nreturn [{ json: { valid: !error, error, tenant_id, source }, binary: inputs[0] ? inputs[0].binary : undefined }];"
       },
       "id": "c3000000-0003-4000-8000-000000000018",
       "name": "Validate Input",
@@ -161,7 +213,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; const v = c === 'x' ? r : (r & 0x3 | 0x8); return v.toString(16); });\nconst wh = $('Webhook POST /ingest').item.json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || 'unknown';\nconst tenant_id = (wh.body && wh.body.tenant_id) || (wh.query && wh.query.tenant_id) || 'default';\nconst text = $json.text != null ? $json.text : ($json.data != null ? $json.data : '');\nreturn {\n  job_id: uuidv4(),\n  source,\n  tenant_id,\n  uploaded_at: new Date().toISOString(),\n  text\n};"
+        "jsCode": "const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; const v = c === 'x' ? r : (r & 0x3 | 0x8); return v.toString(16); });\nconst wh = $('Webhook POST /ingest').item.json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || 'unknown';\n// F14: authenticated tenant_id from Resolve Tenant Key, never client-supplied.\nconst tenant_id = $('Resolve Tenant Key').first().json.tenant_id;\nconst text = $json.text != null ? $json.text : ($json.data != null ? $json.data : '');\nreturn {\n  job_id: uuidv4(),\n  source,\n  tenant_id,\n  uploaded_at: new Date().toISOString(),\n  text\n};"
       },
       "id": "c3000000-0003-4000-8000-000000000003",
       "name": "Prep",
@@ -337,7 +389,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; const v = c === 'x' ? r : (r & 0x3 | 0x8); return v.toString(16); });\nconst wh = $('Webhook POST /ingest').item.json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || 'unknown';\nconst tenant_id = (wh.body && wh.body.tenant_id) || (wh.query && wh.query.tenant_id) || 'default';\nreturn { job_id: uuidv4(), source, tenant_id };"
+        "jsCode": "const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; const v = c === 'x' ? r : (r & 0x3 | 0x8); return v.toString(16); });\nconst wh = $('Webhook POST /ingest').item.json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || 'unknown';\n// F14: authenticated tenant_id from Resolve Tenant Key, never client-supplied.\nconst tenant_id = $('Resolve Tenant Key').first().json.tenant_id;\nreturn { job_id: uuidv4(), source, tenant_id };"
       },
       "id": "c3000000-0003-4000-8000-000000000015",
       "name": "Prep Fail",
@@ -381,8 +433,17 @@
     },
     "Check Webhook Secret": {
       "main": [
-        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Resolve Tenant Key", "type": "main", "index": 0 }],
         [{ "node": "Respond 403", "type": "main", "index": 0 }]
+      ]
+    },
+    "Resolve Tenant Key": {
+      "main": [[{ "node": "IF Tenant Resolved", "type": "main", "index": 0 }]]
+    },
+    "IF Tenant Resolved": {
+      "main": [
+        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key)", "type": "main", "index": 0 }]
       ]
     },
     "Validate Input": {

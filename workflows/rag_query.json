@@ -51,8 +51,60 @@
     },
     {
       "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": {
+          "queryReplacement": "={{ $json.headers['x-tenant-key'] }}"
+        }
+      },
+      "id": "b2000000-0004-4000-8000-000000000028",
+      "name": "Resolve Tenant Key",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [280, 100],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "tenant-resolved-1",
+              "leftValue": "={{ $json.tenant_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000000-0004-4000-8000-000000000029",
+      "name": "IF Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [300, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "b2000000-0004-4000-8000-000000000030",
+      "name": "Respond 403 (Invalid Tenant Key)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [300, 340]
+    },
+    {
+      "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// F9: cheap shape checks before any DB call. tenant_id/session_id read the same way\n// the existing Prep Judge node does (body -> query -> 'default').\nconst wh = $('Webhook POST /ask').first().json;\nconst question = (wh.body && wh.body.question) || '';\nconst tenant_id = (wh.body && wh.body.tenant_id) || (wh.query && wh.query.tenant_id) || 'default';\nconst session_id = (wh.body && wh.body.session_id) || (wh.query && wh.query.session_id) || 'default';\nconst MAX_LEN = 2000;\nlet error = '';\nif (!question || typeof question !== 'string' || !question.trim()) error = 'missing question';\nelse if (question.length > MAX_LEN) error = 'question too long (max ' + MAX_LEN + ' chars)';\nreturn [{ json: { valid: !error, error, tenant_id, question, session_id } }];"
+        "jsCode": "// F9: cheap shape checks before any DB call. F14: tenant_id is the authenticated value\n// resolved from X-Tenant-Key, never client-supplied. F13: channel flags voice vs text callers\n// for LangSmith trace metadata -- ask_public_proxy.json (voice path) sets it explicitly;\n// direct /ask callers (eval, API) default to 'text'.\nconst wh = $('Webhook POST /ask').first().json;\nconst question = (wh.body && wh.body.question) || '';\nconst tenant_id = $('Resolve Tenant Key').first().json.tenant_id;\nconst session_id = (wh.body && wh.body.session_id) || (wh.query && wh.query.session_id) || 'default';\nconst channel = (wh.body && wh.body.channel) || 'text';\nconst MAX_LEN = 2000;\nlet error = '';\nif (!question || typeof question !== 'string' || !question.trim()) error = 'missing question';\nelse if (question.length > MAX_LEN) error = 'question too long (max ' + MAX_LEN + ' chars)';\nreturn [{ json: { valid: !error, error, tenant_id, question, session_id, channel } }];"
       },
       "id": "b2000000-0004-4000-8000-000000000018",
       "name": "Validate Input",
@@ -189,7 +241,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const inputs = $input.all();\nconst MIN_SCORE = 0.3; // drop clearly-irrelevant chunks; LLM grounding is the real filter\nconst seen = new Set();\nconst sources = [];\nconst parts = [];\nfor (const i of inputs) {\n  const j = i.json || {};\n  const doc = j.document || j;\n  const score = typeof j.score === 'number' ? j.score : 1;\n  const content = doc.pageContent || doc.content || '';\n  if (!content || score < MIN_SCORE) continue;\n  const md = doc.metadata || {};\n  const src = md.source || 'unknown';\n  if (!seen.has(src)) { seen.add(src); sources.push(src); }\n  parts.push('[[source: ' + src + ']]\\n' + content);\n}\nconst wh = $('Webhook POST /ask').first().json;\nreturn [{ json: {\n  question: (wh.body && wh.body.question) || '',\n  session_id: (wh.body && wh.body.session_id) || 'default',\n  contextText: parts.join('\\n\\n'),\n  sources\n} }];"
+        "jsCode": "const inputs = $input.all();\nconst MIN_SCORE = 0.3; // drop clearly-irrelevant chunks; LLM grounding is the real filter\nconst seen = new Set();\nconst sources = [];\nconst parts = [];\nfor (const i of inputs) {\n  const j = i.json || {};\n  const doc = j.document || j;\n  const score = typeof j.score === 'number' ? j.score : 1;\n  const content = doc.pageContent || doc.content || '';\n  if (!content || score < MIN_SCORE) continue;\n  const md = doc.metadata || {};\n  const src = md.source || 'unknown';\n  if (!seen.has(src)) { seen.add(src); sources.push(src); }\n  parts.push('[[source: ' + src + ']]\\n' + content);\n}\nconst vi = $('Validate Input').first().json;\nreturn [{ json: {\n  question: vi.question || '',\n  session_id: vi.session_id || 'default',\n  tenant_id: vi.tenant_id, // F14: authenticated tenant_id, threaded through for the composite chat-memory key\n  channel: vi.channel || 'text', // F13: threaded through for LangSmith trace metadata\n  contextText: parts.join('\\n\\n'),\n  sources\n} }];"
       },
       "id": "b2000000-0004-4000-8000-000000000008",
       "name": "Build Context",
@@ -231,7 +283,7 @@
     {
       "parameters": {
         "sessionIdType": "customKey",
-        "sessionKey": "={{ $json.session_id }}",
+        "sessionKey": "={{ $json.tenant_id }}:{{ $json.session_id }}",
         "tableName": "n8n_chat_histories"
       },
       "id": "b2000000-0004-4000-8000-000000000004",
@@ -246,7 +298,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// F5: assemble everything the judge + response need into one item.\n// answer  = the AI Agent output; sources emptied on the out-of-scope refusal (F4 rule).\n// judge_mode = JUDGE_MODE env, normalised to 'blocking' | 'async' (default async).\nconst wh = $('Webhook POST /ask').first().json;\nconst bc = $('Build Context').first().json;\nconst answer = $json.output != null ? String($json.output) : '';\nconst isRefusal = answer.toLowerCase().includes('kuch nahi mila');\nconst sources = isRefusal ? [] : (bc.sources || []);\nconst judge_mode = String($env.JUDGE_MODE || 'async').toLowerCase() === 'blocking' ? 'blocking' : 'async';\nreturn [{ json: {\n  answer,\n  sources,\n  question: bc.question || (wh.body && wh.body.question) || '',\n  contextText: bc.contextText || '',\n  session_id: bc.session_id || (wh.body && wh.body.session_id) || 'default',\n  tenant_id: (wh.body && wh.body.tenant_id) || (wh.query && wh.query.tenant_id) || 'default',\n  judge_mode\n} }];"
+        "jsCode": "// F5: assemble everything the judge + response need into one item.\n// answer  = the AI Agent output; sources emptied on the out-of-scope refusal (F4 rule).\n// judge_mode = JUDGE_MODE env, normalised to 'blocking' | 'async' (default async).\n// F14: tenant_id comes from Build Context (already the authenticated value), not re-derived.\n// F13: channel threaded through for LangSmith trace metadata / feedback tagging.\nconst bc = $('Build Context').first().json;\nconst answer = $json.output != null ? String($json.output) : '';\nconst isRefusal = answer.toLowerCase().includes('kuch nahi mila');\nconst sources = isRefusal ? [] : (bc.sources || []);\nconst judge_mode = String($env.JUDGE_MODE || 'async').toLowerCase() === 'blocking' ? 'blocking' : 'async';\nreturn [{ json: {\n  answer,\n  sources,\n  question: bc.question || '',\n  contextText: bc.contextText || '',\n  session_id: bc.session_id || 'default',\n  tenant_id: bc.tenant_id || 'default',\n  channel: bc.channel || 'text',\n  judge_mode\n} }];"
       },
       "id": "b2000000-0004-4000-8000-000000000009",
       "name": "Prep Judge",
@@ -309,7 +361,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// F5: parse the judge's JSON verdict. FAIL OPEN — a malformed judge reply must never\n// block or downgrade a good answer (AC: judge failure is not user-facing).\nconst p = $('Prep Judge').first().json;\nconst raw = $json.text != null ? $json.text : ($json.response != null ? $json.response : ($json.output != null ? $json.output : ''));\nlet faithful = true;\nlet reason = 'unparsed';\nlet parse_error = false;\ntry {\n  const m = String(raw).match(/\\{[\\s\\S]*\\}/);\n  const obj = JSON.parse(m ? m[0] : String(raw));\n  faithful = obj.faithful === true || String(obj.faithful).toLowerCase() === 'true';\n  reason = (obj.reason != null ? String(obj.reason) : '').slice(0, 500);\n} catch (e) {\n  faithful = true;\n  reason = 'parse_error: ' + (e.message || 'invalid JSON');\n  parse_error = true;\n}\nreturn [{ json: {\n  answer: p.answer,\n  judged_answer: p.answer,\n  sources: p.sources,\n  question: p.question,\n  session_id: p.session_id,\n  tenant_id: p.tenant_id,\n  judge_mode: p.judge_mode,\n  faithful,\n  reason,\n  parse_error,\n  judge_error: false\n} }];"
+        "jsCode": "// F5: parse the judge's JSON verdict. FAIL OPEN — a malformed judge reply must never\n// block or downgrade a good answer (AC: judge failure is not user-facing).\nconst p = $('Prep Judge').first().json;\nconst raw = $json.text != null ? $json.text : ($json.response != null ? $json.response : ($json.output != null ? $json.output : ''));\nlet faithful = true;\nlet reason = 'unparsed';\nlet parse_error = false;\ntry {\n  const m = String(raw).match(/\\{[\\s\\S]*\\}/);\n  const obj = JSON.parse(m ? m[0] : String(raw));\n  faithful = obj.faithful === true || String(obj.faithful).toLowerCase() === 'true';\n  reason = (obj.reason != null ? String(obj.reason) : '').slice(0, 500);\n} catch (e) {\n  faithful = true;\n  reason = 'parse_error: ' + (e.message || 'invalid JSON');\n  parse_error = true;\n}\nreturn [{ json: {\n  answer: p.answer,\n  judged_answer: p.answer,\n  sources: p.sources,\n  question: p.question,\n  session_id: p.session_id,\n  tenant_id: p.tenant_id,\n  channel: p.channel,\n  judge_mode: p.judge_mode,\n  faithful,\n  reason,\n  parse_error,\n  judge_error: false\n} }];"
       },
       "id": "b2000000-0004-4000-8000-000000000013",
       "name": "Parse Verdict",
@@ -320,7 +372,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// F5: the judge CALL itself failed (429 / timeout / fetch). FAIL OPEN — user keeps\n// their answer; we record judge_error so it's visible in the log, never to the user.\nconst p = $('Prep Judge').first().json;\nreturn [{ json: {\n  answer: p.answer,\n  judged_answer: p.answer,\n  sources: p.sources,\n  question: p.question,\n  session_id: p.session_id,\n  tenant_id: p.tenant_id,\n  judge_mode: p.judge_mode,\n  faithful: true,\n  reason: 'judge_error: call failed',\n  parse_error: false,\n  judge_error: true\n} }];"
+        "jsCode": "// F5: the judge CALL itself failed (429 / timeout / fetch). FAIL OPEN — user keeps\n// their answer; we record judge_error so it's visible in the log, never to the user.\nconst p = $('Prep Judge').first().json;\nreturn [{ json: {\n  answer: p.answer,\n  judged_answer: p.answer,\n  sources: p.sources,\n  question: p.question,\n  session_id: p.session_id,\n  tenant_id: p.tenant_id,\n  channel: p.channel,\n  judge_mode: p.judge_mode,\n  faithful: true,\n  reason: 'judge_error: call failed',\n  parse_error: false,\n  judge_error: true\n} }];"
       },
       "id": "b2000000-0004-4000-8000-000000000014",
       "name": "Judge Error",
@@ -353,7 +405,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// F5 blocking mode: if the judge found the answer unfaithful, replace it with a safe\n// fallback and drop citations. judged_answer (the ORIGINAL) is preserved for the log.\nconst j = $json;\nconst FALLBACK = 'mujhe is jawab ki tasdeeq nahi ho saki, is liye main yeh jawab share nahi kar sakta';\nconst unfaithful = j.faithful === false;\nreturn [{ json: {\n  answer: unfaithful ? FALLBACK : j.answer,\n  sources: unfaithful ? [] : j.sources,\n  judged_answer: j.judged_answer,\n  question: j.question,\n  session_id: j.session_id,\n  tenant_id: j.tenant_id,\n  judge_mode: j.judge_mode,\n  faithful: j.faithful,\n  reason: j.reason,\n  parse_error: j.parse_error,\n  judge_error: j.judge_error\n} }];"
+        "jsCode": "// F5 blocking mode: if the judge found the answer unfaithful, replace it with a safe\n// fallback and drop citations. judged_answer (the ORIGINAL) is preserved for the log.\nconst j = $json;\nconst FALLBACK = 'mujhe is jawab ki tasdeeq nahi ho saki, is liye main yeh jawab share nahi kar sakta';\nconst unfaithful = j.faithful === false;\nreturn [{ json: {\n  answer: unfaithful ? FALLBACK : j.answer,\n  sources: unfaithful ? [] : j.sources,\n  judged_answer: j.judged_answer,\n  question: j.question,\n  session_id: j.session_id,\n  tenant_id: j.tenant_id,\n  channel: j.channel,\n  judge_mode: j.judge_mode,\n  faithful: j.faithful,\n  reason: j.reason,\n  parse_error: j.parse_error,\n  judge_error: j.judge_error\n} }];"
       },
       "id": "b2000000-0004-4000-8000-000000000016",
       "name": "Apply Verdict",
@@ -380,6 +432,81 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "langsmith-enabled-1",
+              "leftValue": "={{ $env.LANGCHAIN_API_KEY }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000000-0004-4000-8000-000000000031",
+      "name": "IF LangSmith Enabled",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2400, 620]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.smith.langchain.com/runs/query",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-api-key", "value": "={{ $env.LANGCHAIN_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session_name: $env.LANGCHAIN_PROJECT || 'voicerag-automation', filter: 'has(tags, \"' + $('Verdict Router').first().json.session_id + '\")', limit: 1, order: 'desc' }) }}",
+        "options": {
+          "response": { "response": { "neverError": true } }
+        }
+      },
+      "id": "b2000000-0004-4000-8000-000000000032",
+      "name": "LangSmith - Find Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2600, 620],
+      "onError": "continueErrorOutput",
+      "alwaysOutputData": true,
+      "notes": "F13 best-effort, VERIFY AT IMPLEMENTATION TIME: the /runs/query request shape here (session_name/filter/limit/order) and the assumption that AI Agent/Judge Chain runs get tagged with the session_id (so 'has(tags, ...)' can find them) are both unconfirmed against live LangSmith docs -- check whether the installed @n8n/n8n-nodes-langchain version exposes a Tags/Metadata option on the Agent and Judge Chain nodes first, and set it to include {{ $json.session_id }} if so. onError=continueErrorOutput and the downstream Post Feedback node both fail open, so a wrong guess here never breaks /ask -- worst case, no feedback gets attached and only the judgements table + tenant-prefixed session_id remain as the debugging trail (still satisfies tenant-filterable traces).",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.smith.langchain.com/feedback",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-api-key", "value": "={{ $env.LANGCHAIN_API_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ run_id: ($json.runs && $json.runs[0] && $json.runs[0].id) || undefined, key: 'faithful', score: $('Verdict Router').first().json.faithful ? 1 : 0, comment: ($('Verdict Router').first().json.reason || '') + ' [tenant=' + $('Verdict Router').first().json.tenant_id + ', channel=' + $('Verdict Router').first().json.channel + ']' }) }}",
+        "options": {
+          "response": { "response": { "neverError": true } }
+        }
+      },
+      "id": "b2000000-0004-4000-8000-000000000033",
+      "name": "LangSmith - Post Feedback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2800, 620],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"answer\": $json.answer, \"sources\": $json.sources || [] } }}",
         "options": {}
@@ -397,8 +524,17 @@
     },
     "Check Webhook Secret": {
       "main": [
-        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Resolve Tenant Key", "type": "main", "index": 0 }],
         [{ "node": "Respond 403", "type": "main", "index": 0 }]
+      ]
+    },
+    "Resolve Tenant Key": {
+      "main": [[{ "node": "IF Tenant Resolved", "type": "main", "index": 0 }]]
+    },
+    "IF Tenant Resolved": {
+      "main": [
+        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key)", "type": "main", "index": 0 }]
       ]
     },
     "Validate Input": {
@@ -468,6 +604,17 @@
           { "node": "Log Verdict", "type": "main", "index": 0 }
         ]
       ]
+    },
+    "Log Verdict": {
+      "main": [[{ "node": "IF LangSmith Enabled", "type": "main", "index": 0 }]]
+    },
+    "IF LangSmith Enabled": {
+      "main": [
+        [{ "node": "LangSmith - Find Run", "type": "main", "index": 0 }]
+      ]
+    },
+    "LangSmith - Find Run": {
+      "main": [[{ "node": "LangSmith - Post Feedback", "type": "main", "index": 0 }]]
     },
     "Gemini Chat Model": {
       "ai_languageModel": [[{ "node": "AI Agent", "type": "ai_languageModel", "index": 0 }]]
