@@ -28,9 +28,9 @@ later static frontends (voice page, embeddable widget, admin dashboard).
 Everything from F5 onward in `spec.md` is not started. Follow the build order in `spec.md`
 ("Suggested Build Order") — Phase 1 core before Phase 2 polish before Phase 3.
 
-**Known TODOs in F3/F4:** the `/ask` response's structured `sources[]` array is empty
-(citation is inline in the answer text instead); F3's vector-insert error branch is wired
-but only the bad-file branch has been exercised.
+**Known TODOs in F3/F4:** F3's vector-insert error branch is wired but only the bad-file
+branch has been exercised. Free-tier Gemini chat quota is tight — rapid `/ask` calls 429
+(F9 retry-logic is the future fix).
 
 ## Commands
 
@@ -64,9 +64,11 @@ Data & control flow:
   async: extract → split (chunk 1000 / overlap 150) → Gemini `gemini-embedding-001`
   (3072-dim) → Supabase vector insert → update `ingestion_jobs`. Never make ingestion
   synchronous (large PDFs time out the webhook and leave half-indexed data).
-- **Query (F4):** `POST /ask` → n8n AI Agent (Gemini `gemini-flash-latest` chat model) with
-  Supabase vector store as a retrieval tool (top 5) + Postgres chat memory → `{ answer,
-  sources[] }`.
+- **Query (F4):** `POST /ask` → explicit Supabase vector store retrieval (load mode, top 5,
+  `gemini-embedding-001`) → `Build Context` Code node (assembles `<context>` + de-duplicated
+  `sources[]`, relevance-score floor) → n8n AI Agent (`gemini-flash-latest` + Postgres chat
+  memory, answers only from context) → `{ answer, sources[] }`. `sources[]` is emptied on an
+  out-of-scope refusal so citations only appear when grounded.
 - **Gemini model gotcha (this key):** `text-embedding-004` and `gemini-2.0/2.5-flash` are
   unavailable/quota-blocked on the current AI Studio key. Use `gemini-embedding-001` (3072-dim,
   no ANN index — pgvector caps indexes at 2000 dims) and `gemini-flash-latest`. The n8n

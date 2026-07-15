@@ -80,11 +80,13 @@ Done when: immediate 202+job_id; status goes pending→processing→done; a bad 
 
 **[claude via n8n-mcp]** or **[you]** import `workflows/rag_query.json` and attach credentials.
 
-Flow: `Webhook POST /ask` → `AI Agent` (Gemini `gemini-flash-latest` chat model + Supabase
-Vector Store retrieve-tool top-5, using `gemini-embedding-001` embeddings + Postgres Chat
-Memory keyed on `session_id` + answer-only/cite-sources system prompt) → `Respond {answer,
-sources[]}`. Note: the citation currently appears **inline in the answer text**; the
-structured `sources[]` array is a known TODO.
+Flow: `Webhook POST /ask` → `Supabase Vector Store (load, top-5)` (with `gemini-embedding-001`
+embeddings) → `Build Context` Code node (assembles the `<context>` block + a de-duplicated
+`sources[]` list, dropping chunks below a relevance score floor) → `AI Agent`
+(`gemini-flash-latest` chat model + Postgres Chat Memory keyed on `session_id`, answers only
+from context) → `Respond {answer, sources[]}`. The response returns the structured
+`sources[]` array; on an out-of-scope refusal it is emptied so citations only appear when the
+answer is actually grounded.
 
 Test:
 ```bash
