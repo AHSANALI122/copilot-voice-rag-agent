@@ -1,0 +1,379 @@
+{
+  "name": "F19 - Tenant Dashboard",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "GET", "path": "my/documents", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_TENANT_PAGE_ORIGIN" } },
+      "id": "19100000-0019-4000-8000-000000000001",
+      "name": "Webhook GET /my/documents",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 100],
+      "webhookId": "19100000-0019-4000-8000-0000000000w1"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": { "queryReplacement": "={{ $json.headers['x-tenant-key'] }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000004",
+      "name": "Resolve Tenant Key (Documents)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [380, 100],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "tenant-resolved-docs-1", "leftValue": "={{ $json.tenant_id }}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty", "singleValue": true } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19100000-0019-4000-8000-000000000005",
+      "name": "IF Tenant Resolved (Documents)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [580, 100]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}", "options": { "responseCode": 403 } },
+      "id": "19100000-0019-4000-8000-000000000006",
+      "name": "Respond 403 (Invalid Tenant Key, Documents)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [580, 260]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select metadata->>'source' as source,\n       metadata->>'source_type' as source_type,\n       min(metadata->>'uploaded_at') as uploaded_at,\n       count(*) as chunks\nfrom documents\nwhere metadata->>'tenant_id' = $1\ngroup by 1, 2\norder by uploaded_at desc",
+        "options": { "queryReplacement": "={{ $('Resolve Tenant Key (Documents)').item.json.tenant_id }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000007",
+      "name": "PG - List Documents",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [780, 100],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $input.all().map(i => i.json) }}", "options": {} },
+      "id": "19100000-0019-4000-8000-000000000008",
+      "name": "Respond 200 (Documents)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 100]
+    },
+
+    {
+      "parameters": { "httpMethod": "GET", "path": "my/jobs", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_TENANT_PAGE_ORIGIN" } },
+      "id": "19100000-0019-4000-8000-000000000009",
+      "name": "Webhook GET /my/jobs",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 380],
+      "webhookId": "19100000-0019-4000-8000-0000000000w2"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": { "queryReplacement": "={{ $json.headers['x-tenant-key'] }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000012",
+      "name": "Resolve Tenant Key (Jobs)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [380, 380],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "tenant-resolved-jobs-1", "leftValue": "={{ $json.tenant_id }}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty", "singleValue": true } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19100000-0019-4000-8000-000000000013",
+      "name": "IF Tenant Resolved (Jobs)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [580, 380]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}", "options": { "responseCode": 403 } },
+      "id": "19100000-0019-4000-8000-000000000014",
+      "name": "Respond 403 (Invalid Tenant Key, Jobs)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [580, 540]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select job_id, source, source_type, status, chunks_count, pages_skipped, error, created_at, updated_at\nfrom ingestion_jobs\nwhere tenant_id = $1\norder by created_at desc\nlimit 20",
+        "options": { "queryReplacement": "={{ $('Resolve Tenant Key (Jobs)').item.json.tenant_id }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000015",
+      "name": "PG - List Jobs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [780, 380],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $input.all().map(i => i.json) }}", "options": {} },
+      "id": "19100000-0019-4000-8000-000000000016",
+      "name": "Respond 200 (Jobs)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 380]
+    },
+
+    {
+      "parameters": { "httpMethod": "GET", "path": "my/usage", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_TENANT_PAGE_ORIGIN" } },
+      "id": "19100000-0019-4000-8000-000000000017",
+      "name": "Webhook GET /my/usage",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 660],
+      "webhookId": "19100000-0019-4000-8000-0000000000w3"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": { "queryReplacement": "={{ $json.headers['x-tenant-key'] }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000020",
+      "name": "Resolve Tenant Key (Usage)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [380, 660],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "tenant-resolved-usage-1", "leftValue": "={{ $json.tenant_id }}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty", "singleValue": true } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19100000-0019-4000-8000-000000000021",
+      "name": "IF Tenant Resolved (Usage)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [580, 660]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}", "options": { "responseCode": 403 } },
+      "id": "19100000-0019-4000-8000-000000000022",
+      "name": "Respond 403 (Invalid Tenant Key, Usage)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [580, 820]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select coalesce(sum(request_count), 0) as requests_this_month\nfrom usage\nwhere tenant_id = $1 and window_start > date_trunc('month', now())",
+        "options": { "queryReplacement": "={{ $('Resolve Tenant Key (Usage)').item.json.tenant_id }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000023",
+      "name": "PG - Usage This Month",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [780, 660],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $json }}", "options": {} },
+      "id": "19100000-0019-4000-8000-000000000024",
+      "name": "Respond 200 (Usage)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 660]
+    },
+
+    {
+      "parameters": { "httpMethod": "DELETE", "path": "my/documents", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_TENANT_PAGE_ORIGIN" } },
+      "id": "19100000-0019-4000-8000-000000000025",
+      "name": "Webhook DELETE /my/documents",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 940],
+      "webhookId": "19100000-0019-4000-8000-0000000000w4"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": { "queryReplacement": "={{ $json.headers['x-tenant-key'] }}" }
+      },
+      "id": "19100000-0019-4000-8000-000000000026",
+      "name": "Resolve Tenant Key (Delete)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [380, 940],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "tenant-resolved-delete-1", "leftValue": "={{ $json.tenant_id }}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty", "singleValue": true } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19100000-0019-4000-8000-000000000027",
+      "name": "IF Tenant Resolved (Delete)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [580, 940]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}", "options": { "responseCode": 403 } },
+      "id": "19100000-0019-4000-8000-000000000028",
+      "name": "Respond 403 (Invalid Tenant Key, Delete)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [580, 1100]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F19: same source-required validation as document_delete.json (F15), but this endpoint\n// is reachable directly by a tenant's own browser -- it authenticates with X-Tenant-Key\n// alone (see note on the workflow's webhook nodes), never WEBHOOK_SECRET, which must never\n// reach a tenant's browser (F10 invariant).\nconst wh = $('Webhook DELETE /my/documents').first().json;\nconst source = (wh.body && wh.body.source) || (wh.query && wh.query.source) || '';\nconst tenant_id = $('Resolve Tenant Key (Delete)').first().json.tenant_id;\nlet error = '';\nif (!source) error = 'missing source (filename or URL)';\nreturn [{ json: { valid: !error, error, tenant_id, source } }];"
+      },
+      "id": "19100000-0019-4000-8000-000000000029",
+      "name": "Validate Input (Delete)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 940]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "valid-input-delete-1", "leftValue": "={{ $json.valid }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19100000-0019-4000-8000-000000000030",
+      "name": "IF Valid Input (Delete)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [980, 940]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": $json.error } }}", "options": { "responseCode": 400 } },
+      "id": "19100000-0019-4000-8000-000000000031",
+      "name": "Respond 400 (Delete)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 1100]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata @> $1::jsonb returning id",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ tenant_id: $('Validate Input (Delete)').item.json.tenant_id, source: $('Validate Input (Delete)').item.json.source }) }}"
+        }
+      },
+      "id": "19100000-0019-4000-8000-000000000032",
+      "name": "PG - Delete Chunks",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1180, 940],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"deleted_chunks\": $input.all().length && $input.all()[0].json && $input.all()[0].json.id !== undefined ? $input.all().length : 0, \"source\": $('Validate Input (Delete)').item.json.source } }}",
+        "options": {}
+      },
+      "id": "19100000-0019-4000-8000-000000000033",
+      "name": "Respond 200 (Delete)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1380, 940]
+    }
+  ],
+  "connections": {
+    "Webhook GET /my/documents": { "main": [[{ "node": "Resolve Tenant Key (Documents)", "type": "main", "index": 0 }]] },
+    "Resolve Tenant Key (Documents)": { "main": [[{ "node": "IF Tenant Resolved (Documents)", "type": "main", "index": 0 }]] },
+    "IF Tenant Resolved (Documents)": {
+      "main": [
+        [{ "node": "PG - List Documents", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key, Documents)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - List Documents": { "main": [[{ "node": "Respond 200 (Documents)", "type": "main", "index": 0 }]] },
+
+    "Webhook GET /my/jobs": { "main": [[{ "node": "Resolve Tenant Key (Jobs)", "type": "main", "index": 0 }]] },
+    "Resolve Tenant Key (Jobs)": { "main": [[{ "node": "IF Tenant Resolved (Jobs)", "type": "main", "index": 0 }]] },
+    "IF Tenant Resolved (Jobs)": {
+      "main": [
+        [{ "node": "PG - List Jobs", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key, Jobs)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - List Jobs": { "main": [[{ "node": "Respond 200 (Jobs)", "type": "main", "index": 0 }]] },
+
+    "Webhook GET /my/usage": { "main": [[{ "node": "Resolve Tenant Key (Usage)", "type": "main", "index": 0 }]] },
+    "Resolve Tenant Key (Usage)": { "main": [[{ "node": "IF Tenant Resolved (Usage)", "type": "main", "index": 0 }]] },
+    "IF Tenant Resolved (Usage)": {
+      "main": [
+        [{ "node": "PG - Usage This Month", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key, Usage)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Usage This Month": { "main": [[{ "node": "Respond 200 (Usage)", "type": "main", "index": 0 }]] },
+
+    "Webhook DELETE /my/documents": { "main": [[{ "node": "Resolve Tenant Key (Delete)", "type": "main", "index": 0 }]] },
+    "Resolve Tenant Key (Delete)": { "main": [[{ "node": "IF Tenant Resolved (Delete)", "type": "main", "index": 0 }]] },
+    "IF Tenant Resolved (Delete)": {
+      "main": [
+        [{ "node": "Validate Input (Delete)", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key, Delete)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Input (Delete)": { "main": [[{ "node": "IF Valid Input (Delete)", "type": "main", "index": 0 }]] },
+    "IF Valid Input (Delete)": {
+      "main": [
+        [{ "node": "PG - Delete Chunks", "type": "main", "index": 0 }],
+        [{ "node": "Respond 400 (Delete)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Delete Chunks": { "main": [[{ "node": "Respond 200 (Delete)", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

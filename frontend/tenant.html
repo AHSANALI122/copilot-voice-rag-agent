@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VoiceRAG — My Account</title>
+<style>
+  :root {
+    --bg: #f4f5f3; --surface: #ffffff; --surface-2: #eeefeb;
+    --ink: #1b1d22; --muted: #6a6f7a; --line: #e2e3de;
+    --signal: #6d4aff; --signal-soft: #efeaff;
+    --danger: #c23b52; --danger-soft: #fbe9ec;
+    --radius: 14px; --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131318; --surface: #1c1c23; --surface-2: #24242d;
+      --ink: #ececef; --muted: #9a9aa6; --line: #2c2c36;
+      --signal: #8a6bff; --signal-soft: #241f3b;
+      --danger: #f2708a; --danger-soft: #3a1e24;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #131318; --surface: #1c1c23; --surface-2: #24242d;
+    --ink: #ececef; --muted: #9a9aa6; --line: #2c2c36;
+    --signal: #8a6bff; --signal-soft: #241f3b;
+    --danger: #f2708a; --danger-soft: #3a1e24;
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f5f3; --surface: #ffffff; --surface-2: #eeefeb;
+    --ink: #1b1d22; --muted: #6a6f7a; --line: #e2e3de;
+    --signal: #6d4aff; --signal-soft: #efeaff;
+    --danger: #c23b52; --danger-soft: #fbe9ec;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans);
+    line-height: 1.5; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 24px 20px 60px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 22px; }
+  header h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
+  header .sub { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 20px; }
+  .card h2 { margin: 0 0 4px; font-size: 0.95rem; }
+  .card p.hint { margin: 0 0 14px; color: var(--muted); font-size: 0.82rem; }
+  .stat { display: flex; gap: 24px; flex-wrap: wrap; }
+  .stat div { text-align: left; }
+  .stat .n { font-size: 1.6rem; font-weight: 650; }
+  .stat .l { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+  label { display: block; font-size: 0.76rem; color: var(--muted); margin: 10px 0 5px; }
+  input[type="text"], input[type="password"], input[type="url"] {
+    width: 100%; border: 1px solid var(--line); border-radius: 9px; background: var(--bg);
+    color: var(--ink); font-family: var(--mono); font-size: 0.84rem; padding: 9px 11px; outline: none;
+  }
+  input:focus { border-color: var(--signal); }
+  button {
+    appearance: none; border: 0; border-radius: 9px; padding: 9px 16px; font-weight: 600;
+    cursor: pointer; font-family: var(--sans); font-size: 0.86rem;
+  }
+  .primary { background: var(--signal); color: #fff; }
+  .danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+  .danger:hover { background: var(--danger-soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  .pill { font-family: var(--mono); font-size: 0.68rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+  .pill.done { background: var(--signal-soft); color: var(--signal); }
+  .pill.failed { background: var(--danger-soft); color: var(--danger); }
+  .empty { color: var(--muted); font-size: 0.84rem; padding: 10px 0; }
+  .msg { font-size: 0.8rem; margin-top: 8px; }
+  .msg.err { color: var(--danger); }
+  #locked { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin: 80px auto; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>My VoiceRAG Account</h1>
+      <span class="sub">F19 — tenant self-service</span>
+    </header>
+
+    <div id="locked" hidden>
+      <p>Enter the API key you were given when your account was created. Kept only in this tab's session storage (cleared on close).</p>
+      <input id="tenant-key" type="password" placeholder="X-Tenant-Key" autocomplete="off" />
+      <input id="base-url" type="url" placeholder="https://rag.yourdomain.com/webhook" autocomplete="off" />
+      <button class="primary" id="unlock-btn">Unlock</button>
+      <p class="msg err" id="lock-msg"></p>
+    </div>
+
+    <div id="app" hidden>
+      <div class="card">
+        <h2>This month's usage</h2>
+        <div class="stat">
+          <div><div class="n" id="usage-n">—</div><div class="l">requests</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Documents</h2>
+        <p class="hint">All ingested sources for your account, across PDF, URL, and Drive.</p>
+        <table id="docs-table">
+          <thead><tr><th>Source</th><th>Type</th><th>Chunks</th><th>Ingested</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="empty" id="docs-empty" hidden>No documents ingested yet.</p>
+      </div>
+
+      <div class="card">
+        <h2>Recent ingestion jobs</h2>
+        <table id="jobs-table">
+          <thead><tr><th>Source</th><th>Type</th><th>Status</th><th>Chunks</th><th>Skipped</th><th>Started</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="empty" id="jobs-empty" hidden>No ingestion jobs yet.</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var LS = { key: "voicerag_tenant_key", base: "voicerag_tenant_base" };
+  function ssGet(k) { try { return sessionStorage.getItem(k) || ""; } catch (e) { return ""; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var locked = $("locked"), app = $("app");
+  var key = ssGet(LS.key);
+  var base = ssGet(LS.base) || "https://rag.yourdomain.com/webhook";
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = Object.assign({ "Content-Type": "application/json", "X-Tenant-Key": key }, opts.headers || {});
+    return fetch(base + path, Object.assign({}, opts, { headers: headers }))
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          if (!res.ok) throw new Error((body && body.error) || ("HTTP " + res.status));
+          return body;
+        });
+      });
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function showApp() { locked.hidden = true; app.hidden = false; loadAll(); }
+  function showLocked() { locked.hidden = false; app.hidden = true; }
+
+  $("unlock-btn").addEventListener("click", function () {
+    var k = ($("tenant-key").value || "").trim();
+    var b = ($("base-url").value || base).trim();
+    if (!k) { $("lock-msg").textContent = "API key required."; return; }
+    key = k; base = b || base;
+    ssSet(LS.key, key); ssSet(LS.base, base);
+    api("/my/usage").then(function () { showApp(); })
+      .catch(function (err) { $("lock-msg").textContent = "Could not unlock: " + err.message; });
+  });
+
+  function loadUsage() {
+    api("/my/usage").then(function (d) {
+      $("usage-n").textContent = d && d.requests_this_month != null ? d.requests_this_month : "0";
+    }).catch(function () { $("usage-n").textContent = "?"; });
+  }
+
+  function loadDocuments() {
+    api("/my/documents").then(function (rows) {
+      var tbody = document.querySelector("#docs-table tbody");
+      tbody.innerHTML = "";
+      $("docs-empty").hidden = !!(rows && rows.length);
+      (rows || []).forEach(function (d) {
+        var tr = document.createElement("tr");
+        var when = d.uploaded_at ? new Date(d.uploaded_at).toLocaleDateString() : "";
+        tr.innerHTML =
+          "<td>" + escapeHtml(d.source) + "</td>" +
+          "<td>" + escapeHtml(d.source_type || "pdf") + "</td>" +
+          "<td>" + d.chunks + "</td>" +
+          "<td>" + when + "</td>";
+        var td = document.createElement("td");
+        var btn = document.createElement("button");
+        btn.className = "danger"; btn.textContent = "Delete";
+        btn.addEventListener("click", function () { deleteDocument(d.source, btn); });
+        td.appendChild(btn);
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      });
+    }).catch(function (err) {
+      $("docs-empty").hidden = false; $("docs-empty").textContent = "Failed to load: " + err.message;
+    });
+  }
+
+  function deleteDocument(source, btn) {
+    if (!confirm("Delete all chunks for \"" + source + "\"? This cannot be undone.")) return;
+    btn.disabled = true;
+    api("/my/documents?source=" + encodeURIComponent(source), { method: "DELETE" })
+      .then(loadDocuments)
+      .catch(function (err) { alert("Delete failed: " + err.message); btn.disabled = false; });
+  }
+
+  function loadJobs() {
+    api("/my/jobs").then(function (rows) {
+      var tbody = document.querySelector("#jobs-table tbody");
+      tbody.innerHTML = "";
+      $("jobs-empty").hidden = !!(rows && rows.length);
+      (rows || []).forEach(function (j) {
+        var tr = document.createElement("tr");
+        var when = j.created_at ? new Date(j.created_at).toLocaleString() : "";
+        var statusClass = j.status === "done" ? "done" : (j.status === "failed" ? "failed" : "");
+        tr.innerHTML =
+          "<td>" + escapeHtml(j.source) + "</td>" +
+          "<td>" + escapeHtml(j.source_type || "pdf") + "</td>" +
+          "<td><span class=\"pill " + statusClass + "\">" + escapeHtml(j.status) + "</span></td>" +
+          "<td>" + (j.chunks_count != null ? j.chunks_count : 0) + "</td>" +
+          "<td>" + (j.pages_skipped || 0) + "</td>" +
+          "<td>" + when + "</td>";
+        tbody.appendChild(tr);
+      });
+    }).catch(function (err) {
+      $("jobs-empty").hidden = false; $("jobs-empty").textContent = "Failed to load: " + err.message;
+    });
+  }
+
+  function loadAll() { loadUsage(); loadDocuments(); loadJobs(); }
+
+  if (key) {
+    api("/my/usage").then(showApp).catch(showLocked);
+  } else {
+    showLocked();
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,583 @@
+{
+  "name": "F18 - URL Ingestion (async)",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "ingest-url", "responseMode": "responseNode", "options": {} },
+      "id": "18000000-0018-4000-8000-000000000001",
+      "name": "Webhook POST /ingest-url",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "webhookId": "18000000-0018-4000-8000-0000000000w1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "secret-match-1",
+              "leftValue": "={{ $json.headers['x-webhook-secret'] }}",
+              "rightValue": "={{ $env.WEBHOOK_SECRET }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "18000000-0018-4000-8000-000000000002",
+      "name": "Check Webhook Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [180, -20]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"forbidden\" } }}", "options": { "responseCode": 403 } },
+      "id": "18000000-0018-4000-8000-000000000003",
+      "name": "Respond 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [180, -160]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select resolve_tenant_id($1) as tenant_id",
+        "options": { "queryReplacement": "={{ $json.headers['x-tenant-key'] }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000004",
+      "name": "Resolve Tenant Key",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [260, 100],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "tenant-resolved-1",
+              "leftValue": "={{ $json.tenant_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "18000000-0018-4000-8000-000000000005",
+      "name": "IF Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [280, 220]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"invalid tenant key\" } }}", "options": { "responseCode": 403 } },
+      "id": "18000000-0018-4000-8000-000000000006",
+      "name": "Respond 403 (Invalid Tenant Key)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [280, 340]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F18: URL/sitemap ingestion input. F14: tenant_id is the authenticated value resolved\n// from X-Tenant-Key, never client-supplied.\nconst wh = $('Webhook POST /ingest-url').first().json;\nconst url = (wh.body && wh.body.url) || '';\nconst crawl_sitemap = !!(wh.body && wh.body.crawl_sitemap);\nconst tenant_id = $('Resolve Tenant Key').first().json.tenant_id;\nlet error = '';\nif (!url) error = 'missing url';\nelse if (!/^https?:\\/\\//i.test(url)) error = 'url must start with http:// or https://';\nreturn [{ json: { valid: !error, error, tenant_id, url, crawl_sitemap } }];"
+      },
+      "id": "18000000-0018-4000-8000-000000000007",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [180, 100]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "valid-input-1", "leftValue": "={{ $json.valid }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "18000000-0018-4000-8000-000000000008",
+      "name": "IF Valid Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [340, 100]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": $json.error } }}", "options": { "responseCode": 400 } },
+      "id": "18000000-0018-4000-8000-000000000009",
+      "name": "Respond 400 (Invalid Input)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [500, 20]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select check_and_increment_rate_limit($1, $2, 60) as allowed",
+        "options": { "queryReplacement": "={{ [$('Validate Input').item.json.tenant_id, Number($env.RATE_LIMIT_PER_MINUTE) || 10] }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000010",
+      "name": "Rate Limit Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [500, 100],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "rate-limit-ok-1", "leftValue": "={{ $json.allowed }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "18000000-0018-4000-8000-000000000011",
+      "name": "IF Rate Limit OK",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 100]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"rate limit exceeded, try again shortly\" } }}", "options": { "responseCode": 429 } },
+      "id": "18000000-0018-4000-8000-000000000012",
+      "name": "Respond 429",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [660, 20]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; const v = c === 'x' ? r : (r & 0x3 | 0x8); return v.toString(16); });\nconst vi = $('Validate Input').first().json;\nreturn [{ json: {\n  job_id: uuidv4(),\n  source: vi.url,\n  tenant_id: vi.tenant_id,\n  url: vi.url,\n  crawl_sitemap: vi.crawl_sitemap,\n  uploaded_at: new Date().toISOString()\n} }];"
+      },
+      "id": "18000000-0018-4000-8000-000000000013",
+      "name": "Prep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [820, 220]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into ingestion_jobs (job_id, tenant_id, source, status, source_type)\nvalues ($1, $2, $3, 'pending', 'url')",
+        "options": {
+          "queryReplacement": "={{ $('Prep').item.json.job_id }},{{ $('Prep').item.json.tenant_id }},{{ $('Prep').item.json.source }}"
+        }
+      },
+      "id": "18000000-0018-4000-8000-000000000014",
+      "name": "PG - Insert Job (pending)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1020, 220],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"job_id\": $('Prep').item.json.job_id, \"status\": \"pending\" } }}", "options": { "responseCode": 202 } },
+      "id": "18000000-0018-4000-8000-000000000015",
+      "name": "Respond 202",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1220, 220]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs set status='processing' where job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').item.json.job_id }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000016",
+      "name": "PG - Set Processing",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1420, 220],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "crawl-sitemap-1", "leftValue": "={{ $('Prep').item.json.crawl_sitemap }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "18000000-0018-4000-8000-000000000017",
+      "name": "IF Crawl Sitemap",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1620, 220]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Prep').item.json.url }}",
+        "options": { "response": { "response": { "responseFormat": "text" } } }
+      },
+      "id": "18000000-0018-4000-8000-000000000018",
+      "name": "HTTP - Fetch Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1820, 460]
+    },
+    {
+      "parameters": {
+        "sourceData": "json",
+        "dataPropertyName": "data",
+        "extractionValues": { "values": [ { "key": "text", "cssSelector": "body", "returnValue": "text", "returnArray": false } ] },
+        "options": { "trimValues": true }
+      },
+      "id": "18000000-0018-4000-8000-000000000019",
+      "name": "HTML Extract",
+      "type": "n8n-nodes-base.htmlExtract",
+      "typeVersion": 1,
+      "position": [2020, 460]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata @> $1::jsonb",
+        "options": { "queryReplacement": "={{ JSON.stringify({ tenant_id: $('Prep').item.json.tenant_id, source: $('Prep').item.json.url }) }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000020",
+      "name": "PG - Delete Old Chunks (dedup)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [2220, 460],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "mode": "insert", "tableName": "documents", "options": { "queryName": "match_documents" } },
+      "id": "18000000-0018-4000-8000-000000000021",
+      "name": "Supabase Vector Store (insert)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.1,
+      "position": [2420, 460],
+      "onError": "continueErrorOutput",
+      "credentials": { "supabaseApi": { "id": "REPLACE_WITH_SUPABASE_CRED_ID", "name": "Supabase API" } }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $('HTML Extract').item.json.text }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              { "name": "tenant_id", "value": "={{ $('Prep').item.json.tenant_id }}" },
+              { "name": "source", "value": "={{ $('Prep').item.json.url }}" },
+              { "name": "job_id", "value": "={{ $('Prep').item.json.job_id }}" },
+              { "name": "uploaded_at", "value": "={{ $('Prep').item.json.uploaded_at }}" },
+              { "name": "source_type", "value": "url" }
+            ]
+          }
+        }
+      },
+      "id": "18000000-0018-4000-8000-000000000022",
+      "name": "Default Data Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [2380, 660]
+    },
+    {
+      "parameters": { "chunkSize": 1000, "chunkOverlap": 150, "options": {} },
+      "id": "18000000-0018-4000-8000-000000000023",
+      "name": "Recursive Character Text Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [2380, 820]
+    },
+    {
+      "parameters": { "modelName": "models/gemini-embedding-001", "options": {} },
+      "id": "18000000-0018-4000-8000-000000000024",
+      "name": "Gemini Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [2600, 660],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": { "googlePalmApi": { "id": "REPLACE_WITH_GEMINI_CRED_ID", "name": "Google Gemini(PaLM) API" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs\nset status='done',\n    chunks_count = (select count(*) from documents where metadata->>'job_id' = $1)\nwhere job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000025",
+      "name": "PG - Set Done",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [3200, 340],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata->>'job_id' = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000026",
+      "name": "PG - Cleanup Partial Chunks",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [2620, 540],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs set status='failed', error='processing failed (embedding/insert error)' where job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000027",
+      "name": "PG - Mark Failed (processing)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [2820, 540],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Prep').item.json.url }}",
+        "options": { "response": { "response": { "responseFormat": "text" } } }
+      },
+      "id": "18000000-0018-4000-8000-000000000028",
+      "name": "HTTP - Fetch Sitemap",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1820, 60]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// F18: cap sitemap crawl at 50 pages (quota protection); 51st+ page is skipped, not\n// silently dropped -- pages_skipped is recorded on the job row (PG - Set Pages Skipped).\nconst xml = ($input.first().json.data) || '';\nconst matches = [...xml.matchAll(/<loc>\\s*([^<\\s]+)\\s*<\\/loc>/gi)].map(m => m[1].trim());\nconst unique = [...new Set(matches)];\nconst urls = unique.slice(0, 50);\nconst pages_skipped = Math.max(0, unique.length - 50);\nreturn [{ json: { urls, pages_skipped } }];"
+      },
+      "id": "18000000-0018-4000-8000-000000000029",
+      "name": "Code - Compute Page List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2020, 60]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs set pages_skipped = $2 where job_id = $1",
+        "options": { "queryReplacement": "={{ [$('Prep').first().json.job_id, $json.pages_skipped] }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000030",
+      "name": "PG - Set Pages Skipped",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [2220, 60],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const urls = $input.first().json.urls || [];\nreturn urls.map(u => ({ json: { url: u } }));"
+      },
+      "id": "18000000-0018-4000-8000-000000000031",
+      "name": "Code - Expand URLs to Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2420, 60]
+    },
+    {
+      "parameters": { "batchSize": 1, "options": {} },
+      "id": "18000000-0018-4000-8000-000000000032",
+      "name": "Split In Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [2620, 60]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "options": { "response": { "response": { "responseFormat": "text" } } }
+      },
+      "id": "18000000-0018-4000-8000-000000000033",
+      "name": "HTTP - Fetch Page (Sitemap)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2860, -60],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "sourceData": "json",
+        "dataPropertyName": "data",
+        "extractionValues": { "values": [ { "key": "text", "cssSelector": "body", "returnValue": "text", "returnArray": false } ] },
+        "options": { "trimValues": true }
+      },
+      "id": "18000000-0018-4000-8000-000000000034",
+      "name": "HTML Extract (Sitemap)",
+      "type": "n8n-nodes-base.htmlExtract",
+      "typeVersion": 1,
+      "position": [3060, -60]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata @> $1::jsonb",
+        "options": { "queryReplacement": "={{ JSON.stringify({ tenant_id: $('Prep').first().json.tenant_id, source: $('Split In Batches').item.json.url }) }}" }
+      },
+      "id": "18000000-0018-4000-8000-000000000035",
+      "name": "PG - Delete Old Chunks (Sitemap)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [3260, -60],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "mode": "insert", "tableName": "documents", "options": { "queryName": "match_documents" } },
+      "id": "18000000-0018-4000-8000-000000000036",
+      "name": "Supabase Vector Store (insert, Sitemap)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.1,
+      "position": [3460, -60],
+      "onError": "continueErrorOutput",
+      "credentials": { "supabaseApi": { "id": "REPLACE_WITH_SUPABASE_CRED_ID", "name": "Supabase API" } }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.text }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              { "name": "tenant_id", "value": "={{ $('Prep').first().json.tenant_id }}" },
+              { "name": "source", "value": "={{ $('Split In Batches').item.json.url }}" },
+              { "name": "job_id", "value": "={{ $('Prep').first().json.job_id }}" },
+              { "name": "uploaded_at", "value": "={{ $('Prep').first().json.uploaded_at }}" },
+              { "name": "source_type", "value": "url" }
+            ]
+          }
+        }
+      },
+      "id": "18000000-0018-4000-8000-000000000037",
+      "name": "Default Data Loader (Sitemap)",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [3420, 140]
+    },
+    {
+      "parameters": { "chunkSize": 1000, "chunkOverlap": 150, "options": {} },
+      "id": "18000000-0018-4000-8000-000000000038",
+      "name": "Recursive Character Text Splitter (Sitemap)",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [3420, 300]
+    },
+    {
+      "parameters": { "modelName": "models/gemini-embedding-001", "options": {} },
+      "id": "18000000-0018-4000-8000-000000000039",
+      "name": "Gemini Embeddings (Sitemap)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [3640, 140],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": { "googlePalmApi": { "id": "REPLACE_WITH_GEMINI_CRED_ID", "name": "Google Gemini(PaLM) API" } }
+    }
+  ],
+  "connections": {
+    "Webhook POST /ingest-url": { "main": [[{ "node": "Check Webhook Secret", "type": "main", "index": 0 }]] },
+    "Check Webhook Secret": {
+      "main": [
+        [{ "node": "Resolve Tenant Key", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403", "type": "main", "index": 0 }]
+      ]
+    },
+    "Resolve Tenant Key": { "main": [[{ "node": "IF Tenant Resolved", "type": "main", "index": 0 }]] },
+    "IF Tenant Resolved": {
+      "main": [
+        [{ "node": "Validate Input", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Invalid Tenant Key)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Input": { "main": [[{ "node": "IF Valid Input", "type": "main", "index": 0 }]] },
+    "IF Valid Input": {
+      "main": [
+        [{ "node": "Rate Limit Check", "type": "main", "index": 0 }],
+        [{ "node": "Respond 400 (Invalid Input)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Rate Limit Check": { "main": [[{ "node": "IF Rate Limit OK", "type": "main", "index": 0 }]] },
+    "IF Rate Limit OK": {
+      "main": [
+        [{ "node": "Prep", "type": "main", "index": 0 }],
+        [{ "node": "Respond 429", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prep": { "main": [[{ "node": "PG - Insert Job (pending)", "type": "main", "index": 0 }]] },
+    "PG - Insert Job (pending)": { "main": [[{ "node": "Respond 202", "type": "main", "index": 0 }]] },
+    "Respond 202": { "main": [[{ "node": "PG - Set Processing", "type": "main", "index": 0 }]] },
+    "PG - Set Processing": { "main": [[{ "node": "IF Crawl Sitemap", "type": "main", "index": 0 }]] },
+    "IF Crawl Sitemap": {
+      "main": [
+        [{ "node": "HTTP - Fetch Sitemap", "type": "main", "index": 0 }],
+        [{ "node": "HTTP - Fetch Page", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP - Fetch Page": { "main": [[{ "node": "HTML Extract", "type": "main", "index": 0 }]] },
+    "HTML Extract": { "main": [[{ "node": "PG - Delete Old Chunks (dedup)", "type": "main", "index": 0 }]] },
+    "PG - Delete Old Chunks (dedup)": { "main": [[{ "node": "Supabase Vector Store (insert)", "type": "main", "index": 0 }]] },
+    "Supabase Vector Store (insert)": {
+      "main": [
+        [{ "node": "PG - Set Done", "type": "main", "index": 0 }],
+        [{ "node": "PG - Cleanup Partial Chunks", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Cleanup Partial Chunks": { "main": [[{ "node": "PG - Mark Failed (processing)", "type": "main", "index": 0 }]] },
+    "Default Data Loader": { "ai_document": [[{ "node": "Supabase Vector Store (insert)", "type": "ai_document", "index": 0 }]] },
+    "Recursive Character Text Splitter": { "ai_textSplitter": [[{ "node": "Default Data Loader", "type": "ai_textSplitter", "index": 0 }]] },
+    "Gemini Embeddings": { "ai_embedding": [[{ "node": "Supabase Vector Store (insert)", "type": "ai_embedding", "index": 0 }]] },
+    "HTTP - Fetch Sitemap": { "main": [[{ "node": "Code - Compute Page List", "type": "main", "index": 0 }]] },
+    "Code - Compute Page List": { "main": [[{ "node": "PG - Set Pages Skipped", "type": "main", "index": 0 }]] },
+    "PG - Set Pages Skipped": { "main": [[{ "node": "Code - Expand URLs to Items", "type": "main", "index": 0 }]] },
+    "Code - Expand URLs to Items": { "main": [[{ "node": "Split In Batches", "type": "main", "index": 0 }]] },
+    "Split In Batches": {
+      "main": [
+        [{ "node": "PG - Set Done", "type": "main", "index": 0 }],
+        [{ "node": "HTTP - Fetch Page (Sitemap)", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP - Fetch Page (Sitemap)": {
+      "main": [
+        [{ "node": "HTML Extract (Sitemap)", "type": "main", "index": 0 }],
+        [{ "node": "Split In Batches", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTML Extract (Sitemap)": { "main": [[{ "node": "PG - Delete Old Chunks (Sitemap)", "type": "main", "index": 0 }]] },
+    "PG - Delete Old Chunks (Sitemap)": { "main": [[{ "node": "Supabase Vector Store (insert, Sitemap)", "type": "main", "index": 0 }]] },
+    "Supabase Vector Store (insert, Sitemap)": {
+      "main": [
+        [{ "node": "Split In Batches", "type": "main", "index": 0 }],
+        [{ "node": "Split In Batches", "type": "main", "index": 0 }]
+      ]
+    },
+    "Default Data Loader (Sitemap)": { "ai_document": [[{ "node": "Supabase Vector Store (insert, Sitemap)", "type": "ai_document", "index": 0 }]] },
+    "Recursive Character Text Splitter (Sitemap)": { "ai_textSplitter": [[{ "node": "Default Data Loader (Sitemap)", "type": "ai_textSplitter", "index": 0 }]] },
+    "Gemini Embeddings (Sitemap)": { "ai_embedding": [[{ "node": "Supabase Vector Store (insert, Sitemap)", "type": "ai_embedding", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

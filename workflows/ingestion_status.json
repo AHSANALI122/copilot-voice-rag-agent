@@ -76,7 +76,7 @@
               "id": "tenant-resolved-1",
               "leftValue": "={{ $json.tenant_id }}",
               "rightValue": "",
-              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+              "operator": { "type": "string", "operation": "notEmpty", "singleValue": true }
             }
           ],
           "combinator": "and"

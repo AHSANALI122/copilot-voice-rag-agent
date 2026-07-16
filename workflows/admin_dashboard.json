@@ -1,0 +1,338 @@
+{
+  "name": "F19 - Admin Dashboard",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "GET", "path": "admin/tenants", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_ADMIN_PAGE_ORIGIN" } },
+      "id": "19000000-0019-4000-8000-000000000001",
+      "name": "Webhook GET /admin/tenants",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 100],
+      "webhookId": "19000000-0019-4000-8000-0000000000w1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "admin-secret-match-1",
+              "leftValue": "={{ $json.headers['x-admin-token'] }}",
+              "rightValue": "={{ $env.ADMIN_API_TOKEN }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19000000-0019-4000-8000-000000000002",
+      "name": "Check Admin Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [380, 100]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"forbidden\" } }}", "options": { "responseCode": 403 } },
+      "id": "19000000-0019-4000-8000-000000000003",
+      "name": "Respond 403 (Overview)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [380, 260]
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "select * from admin_tenant_overview()", "options": {} },
+      "id": "19000000-0019-4000-8000-000000000004",
+      "name": "PG - Tenant Overview",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [580, 100],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $input.all().map(i => i.json) }}", "options": {} },
+      "id": "19000000-0019-4000-8000-000000000005",
+      "name": "Respond 200 (Overview)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [780, 100]
+    },
+
+    {
+      "parameters": { "httpMethod": "POST", "path": "admin/tenants", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_ADMIN_PAGE_ORIGIN" } },
+      "id": "19000000-0019-4000-8000-000000000006",
+      "name": "Webhook POST /admin/tenants",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 420],
+      "webhookId": "19000000-0019-4000-8000-0000000000w2"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "admin-secret-match-2",
+              "leftValue": "={{ $json.headers['x-admin-token'] }}",
+              "rightValue": "={{ $env.ADMIN_API_TOKEN }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19000000-0019-4000-8000-000000000007",
+      "name": "Check Admin Secret (Create)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [380, 420]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"forbidden\" } }}", "options": { "responseCode": 403 } },
+      "id": "19000000-0019-4000-8000-000000000008",
+      "name": "Respond 403 (Create)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [380, 580]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const wh = $('Webhook POST /admin/tenants').first().json;\nconst name = (wh.body && wh.body.name) || '';\nconst voice_slug = (wh.body && wh.body.voice_slug) || null;\nlet error = '';\nif (!name) error = 'missing name';\nreturn [{ json: { valid: !error, error, name, voice_slug } }];"
+      },
+      "id": "19000000-0019-4000-8000-000000000009",
+      "name": "Validate Input (Create)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [580, 420]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "valid-input-create-1", "leftValue": "={{ $json.valid }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19000000-0019-4000-8000-000000000010",
+      "name": "IF Valid Input (Create)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [780, 420]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": $json.error } }}", "options": { "responseCode": 400 } },
+      "id": "19000000-0019-4000-8000-000000000011",
+      "name": "Respond 400 (Create)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [780, 580]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from create_tenant($1, $2)",
+        "options": {
+          "queryReplacement": "={{ [$('Validate Input (Create)').item.json.name, $('Validate Input (Create)').item.json.voice_slug] }}"
+        }
+      },
+      "id": "19000000-0019-4000-8000-000000000012",
+      "name": "PG - Create Tenant",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [980, 420],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ Object.assign({ warning: 'api_key and voice_proxy_key are shown ONCE here and are never retrievable again -- store them now' }, $json) }}",
+        "options": { "responseCode": 201 }
+      },
+      "id": "19000000-0019-4000-8000-000000000013",
+      "name": "Respond 201 (Create)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 420]
+    },
+
+    {
+      "parameters": { "httpMethod": "POST", "path": "admin/tenants/revoke", "responseMode": "responseNode", "options": { "allowedOrigins": "REPLACE_WITH_ADMIN_PAGE_ORIGIN" } },
+      "id": "19000000-0019-4000-8000-000000000014",
+      "name": "Webhook POST /admin/tenants/revoke",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 760],
+      "webhookId": "19000000-0019-4000-8000-0000000000w3"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "admin-secret-match-3",
+              "leftValue": "={{ $json.headers['x-admin-token'] }}",
+              "rightValue": "={{ $env.ADMIN_API_TOKEN }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19000000-0019-4000-8000-000000000015",
+      "name": "Check Admin Secret (Revoke)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [380, 760]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"forbidden\" } }}", "options": { "responseCode": 403 } },
+      "id": "19000000-0019-4000-8000-000000000016",
+      "name": "Respond 403 (Revoke)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [380, 920]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const wh = $('Webhook POST /admin/tenants/revoke').first().json;\nconst tenant_id = (wh.body && wh.body.tenant_id) || '';\nlet error = '';\nif (!tenant_id) error = 'missing tenant_id';\nreturn [{ json: { valid: !error, error, tenant_id } }];"
+      },
+      "id": "19000000-0019-4000-8000-000000000017",
+      "name": "Validate Input (Revoke)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [580, 760]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "valid-input-revoke-1", "leftValue": "={{ $json.valid }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19000000-0019-4000-8000-000000000018",
+      "name": "IF Valid Input (Revoke)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [780, 760]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": $json.error } }}", "options": { "responseCode": 400 } },
+      "id": "19000000-0019-4000-8000-000000000019",
+      "name": "Respond 400 (Revoke)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [780, 920]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update tenants set revoked_at = now() where id = $1::uuid returning id, name, revoked_at",
+        "options": { "queryReplacement": "={{ $('Validate Input (Revoke)').item.json.tenant_id }}" }
+      },
+      "id": "19000000-0019-4000-8000-000000000020",
+      "name": "PG - Revoke Tenant",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [980, 760],
+      "alwaysOutputData": true,
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            { "id": "tenant-found-1", "leftValue": "={{ $json.id }}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty", "singleValue": true } }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19000000-0019-4000-8000-000000000021",
+      "name": "IF Tenant Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1180, 760]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ $json }}", "options": {} },
+      "id": "19000000-0019-4000-8000-000000000022",
+      "name": "Respond 200 (Revoke)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1380, 680]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ { \"error\": \"tenant not found\" } }}", "options": { "responseCode": 404 } },
+      "id": "19000000-0019-4000-8000-000000000023",
+      "name": "Respond 404 (Tenant Not Found)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1380, 840]
+    }
+  ],
+  "connections": {
+    "Webhook GET /admin/tenants": { "main": [[{ "node": "Check Admin Secret", "type": "main", "index": 0 }]] },
+    "Check Admin Secret": {
+      "main": [
+        [{ "node": "PG - Tenant Overview", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Overview)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Tenant Overview": { "main": [[{ "node": "Respond 200 (Overview)", "type": "main", "index": 0 }]] },
+
+    "Webhook POST /admin/tenants": { "main": [[{ "node": "Check Admin Secret (Create)", "type": "main", "index": 0 }]] },
+    "Check Admin Secret (Create)": {
+      "main": [
+        [{ "node": "Validate Input (Create)", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Create)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Input (Create)": { "main": [[{ "node": "IF Valid Input (Create)", "type": "main", "index": 0 }]] },
+    "IF Valid Input (Create)": {
+      "main": [
+        [{ "node": "PG - Create Tenant", "type": "main", "index": 0 }],
+        [{ "node": "Respond 400 (Create)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Create Tenant": { "main": [[{ "node": "Respond 201 (Create)", "type": "main", "index": 0 }]] },
+
+    "Webhook POST /admin/tenants/revoke": { "main": [[{ "node": "Check Admin Secret (Revoke)", "type": "main", "index": 0 }]] },
+    "Check Admin Secret (Revoke)": {
+      "main": [
+        [{ "node": "Validate Input (Revoke)", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Revoke)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Input (Revoke)": { "main": [[{ "node": "IF Valid Input (Revoke)", "type": "main", "index": 0 }]] },
+    "IF Valid Input (Revoke)": {
+      "main": [
+        [{ "node": "PG - Revoke Tenant", "type": "main", "index": 0 }],
+        [{ "node": "Respond 400 (Revoke)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Revoke Tenant": { "main": [[{ "node": "IF Tenant Found", "type": "main", "index": 0 }]] },
+    "IF Tenant Found": {
+      "main": [
+        [{ "node": "Respond 200 (Revoke)", "type": "main", "index": 0 }],
+        [{ "node": "Respond 404 (Tenant Not Found)", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

@@ -701,6 +701,162 @@ a new git commit under `workflows/`.
 
 ---
 
+## F17 — Embeddable Chat Widget
+
+Adds a `<script>`-tag-embeddable chat widget any tenant can drop into their own website,
+branded per-tenant from the `tenants` table, with sources shown and an optional voice button.
+Two new public webhooks make this possible; both deliberately use open (`*`) CORS, unlike every
+other webhook in this repo — see the note in step 2.
+
+1. **[you]** Run `supabase/08_widget_config.sql` in the Supabase SQL Editor (adds
+   `tenants.widget_config jsonb`). Optionally set a tenant's branding now:
+   ```sql
+   update tenants set widget_config = '{"title":"Acme Assistant","color":"#0f766e",
+     "welcome_message":"Ask me anything about Acme docs."}'::jsonb
+   where voice_slug = 'acme';
+   ```
+2. **[claude/you]** Import `workflows/widget_config.json` and `workflows/widget_proxy.json`.
+   Attach the Postgres credential (`Resolve Widget Tenant` in both). Set `settings.errorWorkflow`
+   on both to the F9 error handler's real ID. Activate both.
+   **CORS note:** both webhooks' `allowedOrigins` is `"*"`, not a specific origin like every
+   other browser-facing webhook in this repo (`/ask-public`, F7's CORS step). This is
+   deliberate: a widget's entire purpose is running on a client's own website, a domain we
+   don't control or know in advance, so a fixed allow-list defeats the point. Neither endpoint
+   exposes a secret (tenant resolution to `voice_proxy_key` stays server-side, same as
+   `/ask-public`), so this is a scoped trade-off — it does not relax CORS on any other webhook.
+3. **[you]** Host `frontend/widget.js` on any static host (GitHub Pages, Cloudflare Pages,
+   Netlify — same options as `voice.html`). Note its raw/CDN URL.
+4. **[you]** Embed it on a test page:
+   ```html
+   <script src="https://<your-host>/widget.js"
+           data-tenant="acme"
+           data-color="#0f766e"
+           data-title="Acme Assistant"
+           data-endpoint="<WEBHOOK_URL>/webhook"></script>
+   ```
+   `data-endpoint` is the same base URL used for `/ask-public` (no trailing path) — the widget
+   appends `/widget-config` and `/widget-ask` itself.
+
+Test:
+```bash
+# widget-config resolves a real tenant
+curl -s "<WEBHOOK_URL>/webhook/widget-config?tenant=acme"
+# unknown tenant -> 404
+curl -s -o /dev/null -w "%{http_code}\n" "<WEBHOOK_URL>/webhook/widget-config?tenant=nope"
+
+# widget-ask answers, scoped to that tenant's documents only
+curl -s -X POST "<WEBHOOK_URL>/webhook/widget-ask?tenant=acme" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What does the handbook say about leave policy?","session_id":"widget-test-1"}'
+```
+Then open the test HTML page from step 4 in a browser (served from any origin — that's the
+point): confirm the bubble renders, opening it shows the DB `welcome_message`, a question
+answers with source chips under a collapsible "Sources" toggle, and the page's own CSS is
+unaffected (Shadow DOM isolation). Test on a mobile viewport too.
+
+Done when: the F17 acceptance criteria in `spec.md` all pass — 2-line embed works on a plain
+test page, Tenant A's widget never answers from Tenant B's documents (same isolation test as
+F14), a `widget_config` DB update changes color/title with no code/workflow change, and the
+widget is usable on a mobile browser.
+
+---
+
+## F18 — Multi-Source Ingestion
+
+Adds URL/sitemap ingestion (`POST /ingest-url`) and an optional per-tenant Google Drive folder
+sync, alongside the existing PDF upload path (F3). All three now tag chunks with `source_type`.
+
+1. **[you]** Run `supabase/09_multi_source_ingestion.sql` in the Supabase SQL Editor (adds
+   `ingestion_jobs.source_type` and `.pages_skipped`).
+2. **[claude/you]** Import `workflows/ingestion_url.json`. Attach credentials (same three as
+   `ingestion.json`: Supabase Postgres, Supabase API, Google Gemini(PaLM) API). Set
+   `settings.errorWorkflow` to the F9 error handler's real ID. Activate.
+3. **[you, only if Drive sync is wanted]** Create a Google Drive OAuth2 credential in n8n
+   (**Settings → Credentials → New → Google Drive OAuth2 API**; needs a Google Cloud OAuth app,
+   same shape as any other Google credential in this repo). Pick (or create) a Drive folder to
+   watch and note its folder ID (from the folder's URL).
+4. **[claude/you]** Import `workflows/ingestion_drive.json`. In its `Google Drive Trigger` node,
+   set the folder to watch; in its `Prep` code node, replace `TENANT_ID = 'REPLACE_WITH_TENANT_ID'`
+   with the real tenant's `tenants.id`. Attach the Drive credential (both the trigger and the
+   download node) plus the same three credentials as step 2. **This workflow is a
+   single-tenant template** — to sync a second tenant's Drive folder, import another copy of
+   this same JSON, point its trigger at that tenant's own folder, and set its own `TENANT_ID`.
+   Never point two tenants' copies at the same folder. Activate.
+
+Test:
+```bash
+# single URL
+curl -s -X POST "<WEBHOOK_URL>/webhook/ingest-url" \
+  -H "X-Webhook-Secret: $WEBHOOK_SECRET" -H "X-Tenant-Key: <tenant key>" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com/some-page"}'
+# poll /ingest/status with the returned job_id, then ask a question only that page could answer
+
+# sitemap crawl (use a real sitemap with >50 URLs to exercise the cap)
+curl -s -X POST "<WEBHOOK_URL>/webhook/ingest-url" \
+  -H "X-Webhook-Secret: $WEBHOOK_SECRET" -H "X-Tenant-Key: <tenant key>" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com/sitemap.xml","crawl_sitemap":true}'
+# check the job's pages_skipped column once done
+
+# Drive: drop a PDF into the watched folder, wait up to ~5 min, then check for a new
+# ingestion_jobs row and ask a question about that file's content
+```
+Done when: a URL ingest is queryable with the URL cited as its source; a >50-URL sitemap crawl
+records a non-zero `pages_skipped` and only 50 pages' worth of chunks exist; a file dropped in
+the watched Drive folder becomes queryable within ~5 minutes.
+
+---
+
+## F19 — Tenant Admin Dashboard (Lite)
+
+Replaces "onboard a tenant via raw SQL insert" with two static dashboards: an admin view (you)
+and a tenant self-service view (your client), both backed by new n8n webhooks.
+
+1. **[you]** Run `supabase/10_admin.sql` in the Supabase SQL Editor (adds `create_tenant()` and
+   `admin_tenant_overview()`).
+2. **[you]** Set `ADMIN_API_TOKEN` in `.env` (e.g. `openssl rand -hex 16`) — a **separate**
+   secret from `WEBHOOK_SECRET`; only you should ever hold it. `docker compose up -d` to pick it
+   up.
+3. **[claude/you]** Import `workflows/admin_dashboard.json` and `workflows/tenant_dashboard.json`.
+   Attach the Postgres credential to every Postgres node in both. Set both webhook workflows'
+   `allowedOrigins` (currently `REPLACE_WITH_ADMIN_PAGE_ORIGIN` / `REPLACE_WITH_TENANT_PAGE_ORIGIN`)
+   to the real origins from step 4 — same "exact scheme+host+port, comma-separate multiple,
+   never `*`" rule as F7's CORS step, since (unlike F17's widget) these are authenticated pages
+   we host ourselves. Set `settings.errorWorkflow` on both to the F9 error handler's real ID.
+   Activate both.
+4. **[you]** Host `frontend/admin.html` and `frontend/tenant.html` on any static host (same
+   options as `voice.html`/`widget.js` — GitHub Pages, Cloudflare Pages, Netlify). Note their
+   origins for step 3.
+5. **[you]** Open `admin.html`, enter `ADMIN_API_TOKEN` and the base webhook URL, and create a
+   tenant. Copy the returned `api_key` immediately — it is shown once and never retrievable
+   again. Give that key to the tenant out of band; they paste it into `tenant.html`.
+
+Test:
+```bash
+# admin: create + list + revoke
+curl -s -X POST "<WEBHOOK_URL>/webhook/admin/tenants" \
+  -H "X-Admin-Token: $ADMIN_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"Acme Corp","voice_slug":"acme"}'
+curl -s "<WEBHOOK_URL>/webhook/admin/tenants" -H "X-Admin-Token: $ADMIN_API_TOKEN"
+curl -s -o /dev/null -w "%{http_code}\n" "<WEBHOOK_URL>/webhook/admin/tenants"   # expect 403
+
+# tenant: documents / jobs / usage / delete, using the api_key from the create call above
+curl -s "<WEBHOOK_URL>/webhook/my/documents" -H "X-Tenant-Key: <api_key>"
+curl -s "<WEBHOOK_URL>/webhook/my/jobs" -H "X-Tenant-Key: <api_key>"
+curl -s "<WEBHOOK_URL>/webhook/my/usage" -H "X-Tenant-Key: <api_key>"
+```
+Also open `tenant.html` in a browser directly (no `X-Webhook-Secret` needed — only the tenant's
+own key) and confirm the documents/jobs/usage views populate and the delete button works.
+
+Done when: a new tenant is created from `admin.html` with no SQL run by hand; that tenant's key
+works immediately against `/ask` (F14's existing auth path, untouched); `tenant.html` shows only
+that tenant's own documents (verify a second tenant sees zero overlap); `/my/usage`'s number
+matches a raw `select sum(request_count) from usage where tenant_id=...`; and every `/admin/*`
+call without `X-Admin-Token` returns 403.
+
+---
+
 ## Commit the workflows
 
 After building/verifying, export each workflow from n8n (or via n8n-mcp) and commit the JSON

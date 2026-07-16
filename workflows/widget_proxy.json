@@ -1,0 +1,132 @@
+{
+  "name": "F17 - Widget Ask Proxy",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "widget-ask",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "f1700000-0017-4000-8000-000000000011",
+      "name": "Webhook POST /widget-ask",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "f1700000-0017-4000-8000-0000000000w2"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select voice_proxy_key from tenants where voice_slug = $1 and revoked_at is null",
+        "options": {
+          "queryReplacement": "={{ $json.query.tenant }}"
+        }
+      },
+      "id": "f1700000-0017-4000-8000-000000000012",
+      "name": "Resolve Widget Tenant",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [280, 180],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "widget-tenant-resolved-1",
+              "leftValue": "={{ $json.voice_proxy_key }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f1700000-0017-4000-8000-000000000013",
+      "name": "IF Widget Tenant Resolved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"unknown tenant\" } }}",
+        "options": { "responseCode": 403 }
+      },
+      "id": "f1700000-0017-4000-8000-000000000014",
+      "name": "Respond 403 (Unknown Tenant)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [300, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/ask",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "X-Webhook-Secret", "value": "={{ $env.WEBHOOK_SECRET }}" },
+            { "name": "X-Tenant-Key", "value": "={{ $json.voice_proxy_key }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({}, $('Webhook POST /widget-ask').first().json.body, { channel: 'widget' })) }}",
+        "options": {
+          "response": { "response": { "neverError": true, "fullResponse": true } }
+        }
+      },
+      "id": "f1700000-0017-4000-8000-000000000015",
+      "name": "Proxy to /ask",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": { "responseCode": "={{ $json.statusCode }}" }
+      },
+      "id": "f1700000-0017-4000-8000-000000000016",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [640, 300]
+    }
+  ],
+  "connections": {
+    "Webhook POST /widget-ask": {
+      "main": [[{ "node": "Resolve Widget Tenant", "type": "main", "index": 0 }]]
+    },
+    "Resolve Widget Tenant": {
+      "main": [[{ "node": "IF Widget Tenant Resolved", "type": "main", "index": 0 }]]
+    },
+    "IF Widget Tenant Resolved": {
+      "main": [
+        [{ "node": "Proxy to /ask", "type": "main", "index": 0 }],
+        [{ "node": "Respond 403 (Unknown Tenant)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Proxy to /ask": {
+      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

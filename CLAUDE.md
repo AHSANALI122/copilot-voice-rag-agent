@@ -150,6 +150,106 @@ All of F13–F16 are now built in source this pass, in the order actually used i
 it introduces), not `spec.md`'s original numbering. None have been deployed/verified live yet —
 same "built vs. deployed" gap F1–F4 originally had before F1–F4 were verified.
 
+- **F17 (embeddable chat widget):** built in source, **not yet deployed/verified live**. New
+  `supabase/08_widget_config.sql` adds `tenants.widget_config jsonb` (title/color/welcome_message,
+  editable by the tenant's admin via a plain `update` — no workflow/code change needed to
+  re-brand a widget). Two new public webhooks: `workflows/widget_config.json` (`GET
+  /widget-config?tenant=<voice_slug>`, returns that tenant's `widget_config`) and
+  `workflows/widget_proxy.json` (`POST /widget-ask?tenant=<voice_slug>`, modeled directly on
+  F10's `ask_public_proxy.json` — same `Resolve Voice Tenant` → `IF` → `Proxy to /ask` shape,
+  reusing the same lower-privilege `voice_proxy_key`, never a tenant's real key). **Both widget
+  endpoints deliberately set `allowedOrigins: "*"`** — a scoped, documented exception to F10's
+  "never `*`" CORS rule: unlike `voice.html` (hosted by us, one known origin), the whole point
+  of an embeddable widget is running on arbitrary third-party domains we can't pin in advance;
+  no secret is exposed by either endpoint (tenant key resolution stays server-side, same as
+  `/ask-public`), so the trade-off is scoped to these two new endpoints only —
+  `/ask-public`'s existing origin-restricted CORS is untouched. `widget_proxy.json` also fixes a
+  latent bug in `ask_public_proxy.json`'s `channel`-tagging: it forces `channel: 'widget'` by
+  merging the client body *first* and the override *last* (`Object.assign({}, body, {channel:
+  'widget'})`), so a widget page can't spoof its F13 trace channel the way `/ask-public` today
+  technically allows (`ask_public_proxy.json` merges its default first, letting a client-sent
+  `channel` field win — not fixed here, out of scope for F17, worth a follow-up). New
+  `frontend/widget.js` (single vanilla-JS file, ~12KB, no deps, no build step): renders inside a
+  Shadow DOM (so host-page CSS can never leak in or out — a real risk `voice.html`, a page we
+  host ourselves, never faced), reads `data-tenant`/`data-color`/`data-title`/`data-welcome`/
+  `data-endpoint` off its own `<script>` tag, fetches `/widget-config` once on load and lets the
+  DB value override the script-tag defaults, ports `voice.html`'s STT (`webkitSpeechRecognition`)
+  logic for the mic button, and speaks answers via TTS only when the question came from voice
+  input (typed chat stays silent, unlike `voice.html`, so an embedded widget never surprises a
+  host page with unsolicited audio). Sources render as a collapsible `<details>` — filename-level
+  only, matching what `Build Context` in `rag_query.json` has always produced (no page-number
+  metadata exists anywhere in this codebase yet, so the spec's "yeh jawab is document ke page se
+  aya" framing is aspirational beyond what F4 already returns).
+
+- **F18 (multi-source ingestion):** built in source, **not yet deployed/verified live**. New
+  `supabase/09_multi_source_ingestion.sql` adds `ingestion_jobs.source_type` (`'pdf'|'url'|
+  'gdrive'`, default `'pdf'`) and `ingestion_jobs.pages_skipped` (default 0). `workflows/
+  ingestion.json` (F3) gets a one-line touch: `source_type: 'pdf'` added to its `Default Data
+  Loader` metadata and `PG - Insert Job (pending)` insert — no other change to that
+  already-verified-in-source workflow. New `workflows/ingestion_url.json` (`POST /ingest-url`):
+  same async-202 gate chain as `ingestion.json` (duplicated, not shared via `Execute Workflow` —
+  matches this repo's existing convention of self-contained workflow files, e.g.
+  `document_delete.json` already duplicates the same gate chain rather than factoring it out);
+  a single URL is fetched (`HTTP Request`, `responseFormat: text`) and text-extracted (`HTML
+  Extract`, CSS selector `body`); `crawl_sitemap: true` instead parses `<loc>` entries from the
+  fetched XML, **caps at 50 pages** (`pages_skipped` records the overflow so the 51st+ page is
+  logged, not silently dropped), and loops per-page via `Split In Batches` (output 0 = done,
+  output 1 = loop — n8n's own docs call this ordering counterintuitive) with `onError:
+  continueErrorOutput` on the per-page fetch and vector-insert steps so one broken page in a
+  50-page crawl doesn't abort the whole job. New `workflows/ingestion_drive.json`: `Google
+  Drive Trigger` (`n8n-nodes-base.googleDriveTrigger`, `specificFolder`/`fileCreated`, 5-min
+  poll) → download → same extract/chunk/embed/dedup/insert chain as `ingestion.json`. **Known
+  scope limit:** a Drive Trigger fires per-folder, not per-request, so there's no `X-Tenant-Key`
+  to resolve a tenant from — this workflow is a **single-tenant template**: `tenant_id` is
+  hardcoded in its `Prep` node (`REPLACE_WITH_TENANT_ID`), and onboarding a tenant for Drive
+  sync means importing a separate copy of this workflow pointed at that tenant's own folder
+  (never share one folder across two tenants' copies). Needs a new `googleDriveOAuth2Api`
+  credential (manual n8n UI setup, same "placeholder in git, real cred in n8n" convention as
+  F16's Gmail credential).
+
+- **F19 (tenant admin dashboard, Lite):** built in source, **not yet deployed/verified live**.
+  New `supabase/10_admin.sql`: `create_tenant(name, voice_slug?)` (generates both the real
+  `api_key` and, if a slug is given, a `voice_proxy_key`, returning both **once** as plaintext —
+  same "show once, hash forever after" pattern as every other secret in this system) and
+  `admin_tenant_overview()` (per-tenant doc count/usage/errors, read-only aggregation over
+  existing F3/F9 tables). New env var `ADMIN_API_TOKEN` (no default, fails closed, same
+  convention as `WEBHOOK_SECRET`) gates a new `workflows/admin_dashboard.json` — three webhook
+  triggers in one file (`GET /admin/tenants`, `POST /admin/tenants`, `POST
+  /admin/tenants/revoke`), each behind a `Check Admin Secret` gate on `X-Admin-Token`; grouped
+  together since they share one trust boundary distinct from every tenant-facing endpoint.
+  **Security correction made while building this:** the plan had `workflows/tenant_dashboard
+  .json`'s `/my/*` endpoints reuse `document_delete.json`'s full gate chain (`X-Webhook-Secret`
+  *and* `X-Tenant-Key`) — but `/my/*` is meant to be called directly by a tenant's own browser
+  (that's the entire point of a self-service dashboard), and `WEBHOOK_SECRET` is an
+  operator-only secret that must never reach a tenant's browser (the same reasoning F10 already
+  used to justify `/ask-public` existing at all). Fixed before implementation: `tenant_dashboard
+  .json`'s four endpoints (`GET /my/documents`, `GET /my/jobs`, `GET /my/usage`, and a new
+  `DELETE /my/documents` — a **separate, X-Tenant-Key-only** copy of `document_delete.json`'s
+  delete query, not a call to that endpoint, precisely so `document_delete.json` itself can stay
+  on the stricter server-to-server gate) authenticate with `X-Tenant-Key` alone. Both
+  `admin_dashboard.json` and `tenant_dashboard.json` set `allowedOrigins` (placeholders
+  `REPLACE_WITH_ADMIN_PAGE_ORIGIN` / `REPLACE_WITH_TENANT_PAGE_ORIGIN`) to a **specific** origin,
+  not `*` — unlike F17's widget, these are authenticated pages hosted on a known domain, so
+  F10's original CORS rule applies. New `frontend/admin.html` (master-token gated, session-only
+  storage, tenant list + create-tenant form showing the plaintext key **once**) and `frontend/
+  tenant.html` (tenant's-own-key gated, session-only storage, documents/jobs/usage views +
+  delete button wired to the new endpoint).
+
+**⚠️ Bug found while building F17, now fully fixed repo-wide:** `mcp__n8n-mcp__validate_workflow`
+caught that n8n's IF node does not actually support an `isNotEmpty` string operation — the valid
+name is `notEmpty`. Fixed in every file touched during F17–F19 (`ingestion.json`, and every node
+in `widget_config.json`/`widget_proxy.json`/`ingestion_url.json`/`ingestion_drive.json`/
+`admin_dashboard.json`/`tenant_dashboard.json`, which were all authored with the correct
+operator from the start), and in a follow-up pass, the remaining four pre-existing occurrences:
+`rag_query.json`'s `IF Tenant Resolved` and `IF LangSmith Enabled`, `document_delete.json`'s
+`IF Tenant Resolved`, `ask_public_proxy.json`'s `IF Voice Tenant Resolved`, and
+`ingestion_status.json`'s `IF Tenant Resolved`. Every workflow in `workflows/` now uses the
+correct `notEmpty` operator; all four re-fixed files were re-validated via
+`mcp__n8n-mcp__validate_workflow` (each `errorCount:0`, aside from a pre-existing, unrelated
+validator false-positive on `rag_query.json`'s `Apply Verdict` node — its heuristic misreads a
+legitimate fan-out to two success-path nodes, `Respond` and `Log Verdict`, as a misplaced error
+handler; connections were not touched by this fix).
+
 **Known TODOs in F3/F4:** F3's vector-insert error branch is wired but only the bad-file
 branch has been exercised.
 
@@ -261,20 +361,31 @@ Supabase is the single datastore: `documents` (pgvector), `ingestion_jobs`, `err
   Start here; it points to `SETUP.md` for detail.
 - `spec.md` — the source of truth for all features and acceptance criteria. Read the
   relevant F-section before implementing or changing anything.
-- `SETUP.md` — interactive build runbook, one section per feature (F1–F16 so far); run SQL
+- `SETUP.md` — interactive build runbook, one section per feature (F1–F19 so far); run SQL
   files and re-import/attach-credentials steps in order.
-- `supabase/01_schema.sql` … `07_data_lifecycle.sql` — run in the Supabase SQL Editor, in
+- `supabase/01_schema.sql` … `10_admin.sql` — run in the Supabase SQL Editor, in
   numeric order (later files alter/replace objects the earlier ones create).
 - `workflows/*.json` — importable n8n workflow scaffolds (credential IDs are placeholders to
   reattach after import; `settings.errorWorkflow` is a placeholder workflow-ID reference to the
   F9 error handler; node typeVersions target n8n 2.11.x and may need UI tweaks). Includes F15's
-  `document_delete.json`/`data_lifecycle_maintenance.json` and F16's `health_check.json`/
-  `daily_usage_summary.json`/`workflow_git_backup.json`.
+  `document_delete.json`/`data_lifecycle_maintenance.json`, F16's `health_check.json`/
+  `daily_usage_summary.json`/`workflow_git_backup.json`, F17's `widget_config.json`/
+  `widget_proxy.json` (the only two workflows in this repo with `allowedOrigins: "*"` —
+  deliberate, see F17's note above), F18's `ingestion_url.json`/`ingestion_drive.json`
+  (`ingestion_drive.json` is a single-tenant template — import one copy per tenant), and F19's
+  `admin_dashboard.json`/`tenant_dashboard.json` (both use a specific-origin `allowedOrigins`
+  placeholder, not `*` — see F19's note above for why this differs from F17's widget).
+- `frontend/widget.js` — F17's embeddable chat widget (single vanilla-JS file, Shadow-DOM
+  isolated); embed via `<script src=".../widget.js" data-tenant="..." data-color="..."
+  data-title="..." data-endpoint="https://rag.yourdomain.com/webhook"></script>`.
+- `frontend/admin.html` / `frontend/tenant.html` — F19's Lite dashboards; each is a
+  session-storage-only login (master admin token / tenant's own API key respectively) against
+  `admin_dashboard.json` / `tenant_dashboard.json`.
 - `docker-compose.yml` — n8n container. Env vars are placeholders to be uncommented as
   features land (WEBHOOK_URL for F6); `RATE_LIMIT_PER_MINUTE` (F9), `WEBHOOK_SECRET` (F10, no
   default), `BACKUP_DIR` (F15, `./backups` bind mount), `LANGCHAIN_*` (F13, safe defaults),
-  `N8N_API_KEY`/`WORKFLOW_EXPORT_DIR` (F16, `./workflows-export` bind mount), and
-  `OPS_EMAIL_TO` (F16) are already active.
+  `N8N_API_KEY`/`WORKFLOW_EXPORT_DIR` (F16, `./workflows-export` bind mount), `OPS_EMAIL_TO`
+  (F16), and `ADMIN_API_TOKEN` (F19, no default) are already active.
 - `.env` (git-ignored) / `.env.example` — real vs template config.
 - `./backups/` (git-ignored, F15) — weekly backup JSON exports; secret-bearing, never commit.
 - `./workflows-export/` (git-ignored, F16) — weekly workflow-JSON export staging area; review

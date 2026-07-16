@@ -1,0 +1,228 @@
+{
+  "name": "F18 - Google Drive Ingestion (single-tenant template)",
+  "nodes": [
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "triggerOn": "specificFolder",
+        "folderToWatch": { "mode": "id", "value": "REPLACE_WITH_DRIVE_FOLDER_ID" },
+        "event": "fileCreated",
+        "pollTimes": { "item": [ { "mode": "everyX", "unit": "minutes", "value": 5 } ] },
+        "options": {}
+      },
+      "id": "18100000-0018-4000-8000-000000000001",
+      "name": "Google Drive Trigger",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [180, 300],
+      "credentials": { "googleDriveOAuth2Api": { "id": "REPLACE_WITH_GDRIVE_CRED_ID", "name": "Google Drive" } }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; const v = c === 'x' ? r : (r & 0x3 | 0x8); return v.toString(16); });\n// F18: the Drive Trigger fires per-folder, not per-request -- there is no X-Tenant-Key to\n// resolve a tenant from the way every webhook in this repo does. This workflow instance is\n// bound to exactly ONE tenant: import a SEPARATE copy of this workflow per tenant that wants\n// Drive sync, point each copy's Google Drive Trigger at that tenant's own folder, and set\n// TENANT_ID below to that tenant's real tenants.id (supabase/06_tenants.sql). Do not point two\n// tenants' copies at the same folder -- that would double-ingest one tenant's files under\n// another tenant's ID.\nconst TENANT_ID = 'REPLACE_WITH_TENANT_ID';\nconst item = $input.first().json;\nreturn [{ json: {\n  job_id: uuidv4(),\n  tenant_id: TENANT_ID,\n  source: item.name || item.title || 'unknown',\n  file_id: item.id,\n  uploaded_at: new Date().toISOString()\n} }];"
+      },
+      "id": "18100000-0018-4000-8000-000000000002",
+      "name": "Prep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into ingestion_jobs (job_id, tenant_id, source, status, source_type)\nvalues ($1, $2, $3, 'pending', 'gdrive')",
+        "options": {
+          "queryReplacement": "={{ $('Prep').item.json.job_id }},{{ $('Prep').item.json.tenant_id }},{{ $('Prep').item.json.source }}"
+        }
+      },
+      "id": "18100000-0018-4000-8000-000000000003",
+      "name": "PG - Insert Job (pending)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [600, 300],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs set status='processing' where job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').item.json.job_id }}" }
+      },
+      "id": "18100000-0018-4000-8000-000000000004",
+      "name": "PG - Set Processing",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [800, 300],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "download",
+        "fileId": { "mode": "id", "value": "={{ $('Prep').item.json.file_id }}" },
+        "options": {}
+      },
+      "id": "18100000-0018-4000-8000-000000000005",
+      "name": "Google Drive - Download File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [1000, 300],
+      "credentials": { "googleDriveOAuth2Api": { "id": "REPLACE_WITH_GDRIVE_CRED_ID", "name": "Google Drive" } }
+    },
+    {
+      "parameters": { "operation": "pdf", "binaryPropertyName": "data", "options": { "destinationKey": "text" } },
+      "id": "18100000-0018-4000-8000-000000000006",
+      "name": "Extract From File",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [1200, 300],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs set status='failed', error='extract failed: invalid or unreadable file' where job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18100000-0018-4000-8000-000000000007",
+      "name": "PG - Mark Failed (Extract)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1200, 520],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata @> $1::jsonb",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ tenant_id: $('Prep').item.json.tenant_id, source: $('Prep').item.json.source }) }}"
+        }
+      },
+      "id": "18100000-0018-4000-8000-000000000008",
+      "name": "PG - Delete Old Chunks (dedup)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1400, 300],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "mode": "insert", "tableName": "documents", "options": { "queryName": "match_documents" } },
+      "id": "18100000-0018-4000-8000-000000000009",
+      "name": "Supabase Vector Store (insert)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.1,
+      "position": [1600, 300],
+      "onError": "continueErrorOutput",
+      "credentials": { "supabaseApi": { "id": "REPLACE_WITH_SUPABASE_CRED_ID", "name": "Supabase API" } }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $('Extract From File').item.json.text }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              { "name": "tenant_id", "value": "={{ $('Prep').item.json.tenant_id }}" },
+              { "name": "source", "value": "={{ $('Prep').item.json.source }}" },
+              { "name": "job_id", "value": "={{ $('Prep').item.json.job_id }}" },
+              { "name": "uploaded_at", "value": "={{ $('Prep').item.json.uploaded_at }}" },
+              { "name": "source_type", "value": "gdrive" }
+            ]
+          }
+        }
+      },
+      "id": "18100000-0018-4000-8000-000000000010",
+      "name": "Default Data Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [1560, 500]
+    },
+    {
+      "parameters": { "chunkSize": 1000, "chunkOverlap": 150, "options": {} },
+      "id": "18100000-0018-4000-8000-000000000011",
+      "name": "Recursive Character Text Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [1560, 660]
+    },
+    {
+      "parameters": { "modelName": "models/gemini-embedding-001", "options": {} },
+      "id": "18100000-0018-4000-8000-000000000012",
+      "name": "Gemini Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [1780, 500],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": { "googlePalmApi": { "id": "REPLACE_WITH_GEMINI_CRED_ID", "name": "Google Gemini(PaLM) API" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs\nset status='done',\n    chunks_count = (select count(*) from documents where metadata->>'job_id' = $1)\nwhere job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18100000-0018-4000-8000-000000000013",
+      "name": "PG - Set Done",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1820, 220],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "delete from documents where metadata->>'job_id' = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18100000-0018-4000-8000-000000000014",
+      "name": "PG - Cleanup Partial Chunks",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1820, 400],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update ingestion_jobs set status='failed', error='processing failed (embedding/insert error)' where job_id = $1",
+        "options": { "queryReplacement": "={{ $('Prep').first().json.job_id }}" }
+      },
+      "id": "18100000-0018-4000-8000-000000000015",
+      "name": "PG - Mark Failed (processing)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [2020, 400],
+      "credentials": { "postgres": { "id": "REPLACE_WITH_POSTGRES_CRED_ID", "name": "Supabase Postgres" } }
+    }
+  ],
+  "connections": {
+    "Google Drive Trigger": { "main": [[{ "node": "Prep", "type": "main", "index": 0 }]] },
+    "Prep": { "main": [[{ "node": "PG - Insert Job (pending)", "type": "main", "index": 0 }]] },
+    "PG - Insert Job (pending)": { "main": [[{ "node": "PG - Set Processing", "type": "main", "index": 0 }]] },
+    "PG - Set Processing": { "main": [[{ "node": "Google Drive - Download File", "type": "main", "index": 0 }]] },
+    "Google Drive - Download File": { "main": [[{ "node": "Extract From File", "type": "main", "index": 0 }]] },
+    "Extract From File": {
+      "main": [
+        [{ "node": "PG - Delete Old Chunks (dedup)", "type": "main", "index": 0 }],
+        [{ "node": "PG - Mark Failed (Extract)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Delete Old Chunks (dedup)": { "main": [[{ "node": "Supabase Vector Store (insert)", "type": "main", "index": 0 }]] },
+    "Supabase Vector Store (insert)": {
+      "main": [
+        [{ "node": "PG - Set Done", "type": "main", "index": 0 }],
+        [{ "node": "PG - Cleanup Partial Chunks", "type": "main", "index": 0 }]
+      ]
+    },
+    "PG - Cleanup Partial Chunks": { "main": [[{ "node": "PG - Mark Failed (processing)", "type": "main", "index": 0 }]] },
+    "Default Data Loader": { "ai_document": [[{ "node": "Supabase Vector Store (insert)", "type": "ai_document", "index": 0 }]] },
+    "Recursive Character Text Splitter": { "ai_textSplitter": [[{ "node": "Default Data Loader", "type": "ai_textSplitter", "index": 0 }]] },
+    "Gemini Embeddings": { "ai_embedding": [[{ "node": "Supabase Vector Store (insert)", "type": "ai_embedding", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "REPLACE_WITH_ERROR_WORKFLOW_ID" },
+  "active": false
+}

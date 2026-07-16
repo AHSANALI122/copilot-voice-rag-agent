@@ -10,10 +10,10 @@ The full feature spec (F0–F19, with acceptance criteria) lives in [`spec.md`](
 file is the entry point; [`SETUP.md`](SETUP.md) is the detailed, one-section-per-feature build
 runbook — read this first, then follow `SETUP.md` for the feature you're deploying.
 
-**Current state:** F0–F16 built in source (F13–F16 all landed this pass, out of spec order —
+**Current state:** F0–F19 built in source (F13–F16 landed out of spec order, F17–F19 built next —
 see `CLAUDE.md` for why). F0–F4 have been deployed and verified against live Supabase + Gemini;
-F5–F16 are built but not yet deployed live (see `CLAUDE.md` "Current state" for the exact
-per-feature breakdown). F17–F19 not started.
+F5–F19 are built but not yet deployed live (see `CLAUDE.md` "Current state" for the exact
+per-feature breakdown).
 
 ## Architecture
 

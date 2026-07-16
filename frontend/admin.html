@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VoiceRAG — Admin</title>
+<style>
+  :root {
+    --bg: #f4f5f3; --surface: #ffffff; --surface-2: #eeefeb;
+    --ink: #1b1d22; --muted: #6a6f7a; --line: #e2e3de;
+    --signal: #6d4aff; --signal-soft: #efeaff;
+    --danger: #c23b52; --danger-soft: #fbe9ec; --ok: #1a8a5f;
+    --radius: 14px; --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131318; --surface: #1c1c23; --surface-2: #24242d;
+      --ink: #ececef; --muted: #9a9aa6; --line: #2c2c36;
+      --signal: #8a6bff; --signal-soft: #241f3b;
+      --danger: #f2708a; --danger-soft: #3a1e24; --ok: #35c98d;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #131318; --surface: #1c1c23; --surface-2: #24242d;
+    --ink: #ececef; --muted: #9a9aa6; --line: #2c2c36;
+    --signal: #8a6bff; --signal-soft: #241f3b;
+    --danger: #f2708a; --danger-soft: #3a1e24; --ok: #35c98d;
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f5f3; --surface: #ffffff; --surface-2: #eeefeb;
+    --ink: #1b1d22; --muted: #6a6f7a; --line: #e2e3de;
+    --signal: #6d4aff; --signal-soft: #efeaff;
+    --danger: #c23b52; --danger-soft: #fbe9ec; --ok: #1a8a5f;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans);
+    line-height: 1.5; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 24px 20px 60px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 22px; }
+  header h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
+  header .sub { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 20px; }
+  .card h2 { margin: 0 0 4px; font-size: 0.95rem; }
+  .card p.hint { margin: 0 0 14px; color: var(--muted); font-size: 0.82rem; }
+  label { display: block; font-size: 0.76rem; color: var(--muted); margin: 10px 0 5px; }
+  input[type="text"], input[type="password"], input[type="url"] {
+    width: 100%; border: 1px solid var(--line); border-radius: 9px; background: var(--bg);
+    color: var(--ink); font-family: var(--mono); font-size: 0.84rem; padding: 9px 11px; outline: none;
+  }
+  input:focus { border-color: var(--signal); }
+  .row { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 160px; }
+  button {
+    appearance: none; border: 0; border-radius: 9px; padding: 9px 16px; font-weight: 600;
+    cursor: pointer; font-family: var(--sans); font-size: 0.86rem;
+  }
+  .primary { background: var(--signal); color: #fff; }
+  .danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+  .danger:hover { background: var(--danger-soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  .pill { font-family: var(--mono); font-size: 0.68rem; padding: 2px 8px; border-radius: 999px; }
+  .pill.ok { background: var(--signal-soft); color: var(--signal); }
+  .pill.revoked { background: var(--danger-soft); color: var(--danger); }
+  .empty { color: var(--muted); font-size: 0.84rem; padding: 10px 0; }
+  .keybox {
+    margin-top: 14px; padding: 14px; border-radius: 10px; background: var(--signal-soft);
+    border: 1px solid var(--signal); font-family: var(--mono); font-size: 0.8rem;
+  }
+  .keybox .warn { color: var(--danger); font-weight: 600; margin-bottom: 8px; font-family: var(--sans); }
+  .keybox div { margin: 4px 0; word-break: break-all; }
+  .msg { font-size: 0.8rem; margin-top: 8px; }
+  .msg.err { color: var(--danger); }
+  .msg.ok { color: var(--ok); }
+  #locked { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin: 80px auto; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>VoiceRAG Admin</h1>
+      <span class="sub">F19 — tenant management</span>
+    </header>
+
+    <div id="locked" hidden>
+      <p>Enter the master admin token to continue. It is kept only in this tab's session storage (cleared on close), never in the URL or localStorage.</p>
+      <input id="admin-token" type="password" placeholder="X-Admin-Token" autocomplete="off" />
+      <input id="base-url" type="url" placeholder="https://rag.yourdomain.com/webhook" autocomplete="off" />
+      <button class="primary" id="unlock-btn">Unlock</button>
+      <p class="msg err" id="lock-msg"></p>
+    </div>
+
+    <div id="app" hidden>
+      <div class="card">
+        <h2>Create tenant</h2>
+        <p class="hint">No SQL needed — the returned key is shown <strong>once</strong>, right here. Copy it before navigating away.</p>
+        <div class="row">
+          <div>
+            <label for="new-name">Name</label>
+            <input id="new-name" type="text" placeholder="Acme Corp" />
+          </div>
+          <div>
+            <label for="new-slug">Voice/widget slug (optional)</label>
+            <input id="new-slug" type="text" placeholder="acme" />
+          </div>
+          <button class="primary" id="create-btn">Create</button>
+        </div>
+        <p class="msg" id="create-msg"></p>
+        <div class="keybox" id="keybox" hidden></div>
+      </div>
+
+      <div class="card">
+        <h2>Tenants</h2>
+        <p class="hint">Usage/errors are last 30 days. Revoke is reversible (soft); full deletion is a manual SQL step (<code>offboard_tenant()</code>, F15) — deliberately not exposed here.</p>
+        <button id="refresh-btn">Refresh</button>
+        <table id="tenants-table">
+          <thead>
+            <tr><th>Name</th><th>Status</th><th>Docs</th><th>Usage (30d)</th><th>Errors (30d)</th><th>Created</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="empty" id="tenants-empty" hidden>No tenants yet — create one above.</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var LS = { token: "voicerag_admin_token", base: "voicerag_admin_base" };
+  function ssGet(k) { try { return sessionStorage.getItem(k) || ""; } catch (e) { return ""; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var locked = $("locked"), app = $("app");
+  var token = ssGet(LS.token);
+  var base = ssGet(LS.base) || "https://rag.yourdomain.com/webhook";
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = Object.assign({ "Content-Type": "application/json", "X-Admin-Token": token }, opts.headers || {});
+    return fetch(base + path, Object.assign({}, opts, { headers: headers }))
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          if (!res.ok) throw new Error((body && body.error) || ("HTTP " + res.status));
+          return body;
+        });
+      });
+  }
+
+  function showApp() { locked.hidden = true; app.hidden = false; loadTenants(); }
+  function showLocked() { locked.hidden = false; app.hidden = true; }
+
+  $("unlock-btn").addEventListener("click", function () {
+    var t = ($("admin-token").value || "").trim();
+    var b = ($("base-url").value || base).trim();
+    if (!t) { $("lock-msg").textContent = "Token required."; return; }
+    token = t; base = b || base;
+    ssSet(LS.token, token); ssSet(LS.base, base);
+    api("/admin/tenants").then(function () { showApp(); })
+      .catch(function (err) { $("lock-msg").textContent = "Could not unlock: " + err.message; });
+  });
+
+  function renderTenants(rows) {
+    var tbody = document.querySelector("#tenants-table tbody");
+    tbody.innerHTML = "";
+    $("tenants-empty").hidden = !!(rows && rows.length);
+    (rows || []).forEach(function (t) {
+      var tr = document.createElement("tr");
+      var created = t.created_at ? new Date(t.created_at).toLocaleDateString() : "";
+      tr.innerHTML =
+        "<td>" + escapeHtml(t.name) + "</td>" +
+        "<td><span class=\"pill " + (t.revoked ? "revoked" : "ok") + "\">" + (t.revoked ? "revoked" : "active") + "</span></td>" +
+        "<td>" + (t.document_count != null ? t.document_count : 0) + "</td>" +
+        "<td>" + (t.usage_last_30d != null ? t.usage_last_30d : 0) + "</td>" +
+        "<td>" + (t.errors_last_30d != null ? t.errors_last_30d : 0) + "</td>" +
+        "<td>" + created + "</td>";
+      var td = document.createElement("td");
+      if (!t.revoked) {
+        var btn = document.createElement("button");
+        btn.className = "danger"; btn.textContent = "Revoke";
+        btn.addEventListener("click", function () { revokeTenant(t.tenant_id, btn); });
+        td.appendChild(btn);
+      }
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function loadTenants() {
+    api("/admin/tenants").then(renderTenants).catch(function (err) {
+      $("tenants-empty").hidden = false;
+      $("tenants-empty").textContent = "Failed to load: " + err.message;
+    });
+  }
+  $("refresh-btn").addEventListener("click", loadTenants);
+
+  function revokeTenant(tenantId, btn) {
+    if (!confirm("Revoke this tenant? Their key stops working immediately (reversible via SQL).")) return;
+    btn.disabled = true;
+    api("/admin/tenants/revoke", { method: "POST", body: JSON.stringify({ tenant_id: tenantId }) })
+      .then(loadTenants)
+      .catch(function (err) { alert("Revoke failed: " + err.message); btn.disabled = false; });
+  }
+
+  $("create-btn").addEventListener("click", function () {
+    var name = ($("new-name").value || "").trim();
+    var slug = ($("new-slug").value || "").trim() || null;
+    var msg = $("create-msg"), box = $("keybox");
+    msg.className = "msg"; msg.textContent = "";
+    box.hidden = true;
+    if (!name) { msg.className = "msg err"; msg.textContent = "Name is required."; return; }
+    $("create-btn").disabled = true;
+    api("/admin/tenants", { method: "POST", body: JSON.stringify({ name: name, voice_slug: slug }) })
+      .then(function (t) {
+        $("new-name").value = ""; $("new-slug").value = "";
+        msg.className = "msg ok"; msg.textContent = "Tenant created.";
+        var lines = [
+          "<div class=\"warn\">" + escapeHtml(t.warning || "Shown once — store now.") + "</div>",
+          "<div><b>id:</b> " + escapeHtml(t.id) + "</div>",
+          "<div><b>api_key:</b> " + escapeHtml(t.api_key) + "</div>"
+        ];
+        if (t.voice_slug) lines.push("<div><b>voice_slug:</b> " + escapeHtml(t.voice_slug) + "</div>");
+        if (t.voice_proxy_key) lines.push("<div><b>voice_proxy_key:</b> " + escapeHtml(t.voice_proxy_key) + "</div>");
+        box.innerHTML = lines.join("");
+        box.hidden = false;
+        loadTenants();
+      })
+      .catch(function (err) { msg.className = "msg err"; msg.textContent = "Create failed: " + err.message; })
+      .then(function () { $("create-btn").disabled = false; });
+  });
+
+  if (token) {
+    api("/admin/tenants").then(showApp).catch(showLocked);
+  } else {
+    showLocked();
+  }
+})();
+</script>
+</body>
+</html>

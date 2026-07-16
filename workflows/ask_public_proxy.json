@@ -44,7 +44,7 @@
               "id": "voice-tenant-resolved-1",
               "leftValue": "={{ $json.voice_proxy_key }}",
               "rightValue": "",
-              "operator": { "type": "string", "operation": "isNotEmpty", "singleValue": true }
+              "operator": { "type": "string", "operation": "notEmpty", "singleValue": true }
             }
           ],
           "combinator": "and"

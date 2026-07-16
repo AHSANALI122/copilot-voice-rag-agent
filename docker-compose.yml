@@ -43,6 +43,13 @@ services:
       # generate one (e.g. `openssl rand -hex 16`) and set it in .env.
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
 
+      # F19 (tenant admin dashboard): shared secret required in the X-Admin-Token header on
+      # /admin/* (workflows/admin_dashboard.json) -- a SEPARATE, higher-privilege secret from
+      # WEBHOOK_SECRET/tenant keys; only the operator (you) should ever hold it, never a tenant.
+      # Read via {{ $env.ADMIN_API_TOKEN }}. No safe default -- generate one (e.g. `openssl rand
+      # -hex 16`) and set it in .env.
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN}
+
       # F16 (workflow git backup): lets workflow_git_backup.json call n8n's own REST API
       # (GET /api/v1/workflows) to export its own workflow JSON. Same key used externally by
       # Claude Code's n8n-mcp registration (F1) -- reused here, not a separate credential.
